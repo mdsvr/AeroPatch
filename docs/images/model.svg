@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 220" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Text goes in, passes through 32 blocks in 8 groups of 4, and the edit comes out. One block in each group uses full attention.">
+<defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9aa5b1"/></marker></defs>
+<rect width="1000" height="220" rx="10" fill="#0f1720"/>
+<rect x="166" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="185" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="204" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="223" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<rect x="250" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="269" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="288" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="307" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<rect x="334" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="353" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="372" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="391" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<rect x="418" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="437" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="456" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="475" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<rect x="502" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="521" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="540" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="559" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<rect x="586" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="605" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="624" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="643" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<rect x="670" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="689" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="708" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="727" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<rect x="754" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="773" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="792" y="66" width="15" height="62" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/>
+<rect x="811" y="66" width="15" height="62" rx="2" fill="#74aee6" stroke="#74aee6" stroke-width="1.5"/>
+<g text-anchor="middle" font-size="17" font-weight="600" fill="#e4e8ee"><text x="78" y="94">Code and</text><text x="78" y="116">problem</text><text x="922" y="104">The fix</text></g>
+<g stroke="#9aa5b1" stroke-width="2" marker-end="url(#b)"><path d="M126 97H160"/><path d="M836 97H874"/></g>
+<text x="500" y="40" text-anchor="middle" font-size="16" fill="#e4e8ee">32 blocks, in 8 groups of 4</text>
+<rect x="250" y="168" width="14" height="18" rx="2" fill="#151b23" stroke="#8b97a5" stroke-width="1.5"/><text x="274" y="183" font-size="15" fill="#9aa5b1">24 recurrent: fixed memory</text>
+<rect x="510" y="168" width="14" height="18" rx="2" fill="#74aee6"/><text x="534" y="183" font-size="15" fill="#9aa5b1">8 full attention: memory grows with the text</text>
+</svg>
