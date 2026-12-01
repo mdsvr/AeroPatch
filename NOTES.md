@@ -2734,7 +2734,7 @@ alternated, the same day.
    rebuilt from commit `f43f77a` with the command of the D17 section. **The Week 4 plan is
    `docs/14-timeline-part5.md`** (2026-10-16): what D20 already covers, the cuts and their
    reasons, the frontier-model decision, and the adversarial scenarios.
-6. **Every local run so far very likely used `presence_penalty 1.5` and `top_k 20`** (found
+6. (Tested 2026-12-01, "Sampling penalty off": no gain.) **Every local run so far very likely used `presence_penalty 1.5` and `top_k 20`** (found
    2026-10-12, read from the files, not tested). They are in the Modelfile of the library
    `qwen3.5:4b`, a Modelfile parameter applies unless the request overrides it, and
    `local_client.py` sends temperature, `top_p`, the context size, the GPU layers and the token
