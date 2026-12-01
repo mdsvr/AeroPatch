@@ -19,21 +19,7 @@ sealed-off sandbox. You read every fix and decide whether to apply it.
 
 ## How it works
 
-```mermaid
-flowchart TD
-    A["Your Python project"] --> B["Scanners find a problem"]
-    B --> C["AeroPatch gathers the code around it"]
-    C --> D["Local model writes a fix"]
-    D --> E{"8 safety gates"}
-    E -- "pass" --> F["Sandbox runs the tests, network off"]
-    F --> G{"Tests pass and<br/>scanner quiet?"}
-    G -- "yes" --> H["Offered to you: apply or skip"]
-    E -- "fail" --> R["Feedback"]
-    G -- "no" --> R
-    R -- "up to 3 tries" --> D
-    R -- "still stuck, and you agree" --> X["Another model tries"]
-    X --> E
-```
+![How it works: find, fix, check, prove, retry](docs/images/how-it-works.svg)
 
 1. **Find.** Opengrep and Bandit scan the code.
 2. **Fix.** The model sees only the code around the problem and writes a small edit.
@@ -45,20 +31,13 @@ flowchart TD
 
 It is **Qwen3.5-4B**, an open model (Apache-2.0), used as published and compressed to 4 bits.
 
-```mermaid
-flowchart LR
-    I["Code and finding"] --> G
-    subgraph G["32 blocks: this group of 4, repeated 8 times"]
-        direction LR
-        a["Recurrent"] --> b["Recurrent"] --> c["Recurrent"] --> d["Full attention"]
-    end
-    G --> O["The edit"]
-```
+![Inside the model: 32 blocks in 8 groups of 4](docs/images/model.svg)
 
 Only one block in four keeps a memory that grows with the text, which helps it fit on a small GPU.
-(The order inside a group is drawn for illustration.)
+(The order inside a
+group is drawn for illustration.)
 
-| | |
+| Property | Value |
 |---|---|
 | Size | 4.2 billion parameters, about 2.7 GB on disk |
 | GPU memory | 3.0 GB at peak on an RTX 3050 laptop (4 GB) |
@@ -122,7 +101,7 @@ Prefer the terminal? Put `uv run aeropatch` before any of these:
 
 ## Learn more
 
-| | |
+| Page | What is in it |
 |---|---|
 | [Full results and reference](docs/reference.md) | Run files, training, every command, code layout, data handling |
 | [Write-up](docs/writeup.md) | The story of the project |
