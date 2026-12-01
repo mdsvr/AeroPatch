@@ -311,3 +311,21 @@ to v2b) ran on Ollama 0.40.7, block 2 (Tier B and q/e) on 0.40.10. `NOTES.md`, "
 | `20261024-e1-repair-local-test` | repair-local | aeropatch-control | test | `37043ef` | no | 21/27 |
 | `20261024-q2-repair-local-test` | repair-local | qwen3.5:4b | test | `37043ef` | no | 21/27 |
 | `20261024-e2-repair-local-test` | repair-local | aeropatch-control | test | `37043ef` | no | 17/27 |
+
+## Sampling penalty off (2026-12-01), dev
+
+Penalty 0 resolved 27 of 39 against 26, under the bar of 3: the served settings stay. The `p` runs
+(Ollama 0.40.15) were dropped when Ollama updated itself mid-run; the `q` runs are on 0.40.19.
+
+| Run | Config | Model | Split | Commit | Dirty | Resolved |
+|---|---|---|---|---|---|---|
+| `20261201-p1-repair-local-dev` | repair-local | qwen3.5:4b | dev | `af9d1ce` | no | 8/13 |
+| `20261201-p1-repair-local-pp0-dev` | repair-local-pp0 | qwen3.5:4b | dev | `af9d1ce` | no | 9/13 |
+| `20261201-p2-repair-local-dev` | repair-local | qwen3.5:4b | dev | `af9d1ce` | no | 10/13 |
+| `20261201-p2-repair-local-pp0-dev` | repair-local-pp0 | qwen3.5:4b | dev | `af9d1ce` | no | 3/4 |
+| `20261201-q1-repair-local-dev` | repair-local | qwen3.5:4b | dev | `af9d1ce` | no | 7/13 |
+| `20261201-q1-repair-local-pp0-dev` | repair-local-pp0 | qwen3.5:4b | dev | `af9d1ce` | no | 8/13 |
+| `20261201-q2-repair-local-dev` | repair-local | qwen3.5:4b | dev | `af9d1ce` | no | 8/13 |
+| `20261201-q2-repair-local-pp0-dev` | repair-local-pp0 | qwen3.5:4b | dev | `af9d1ce` | no | 10/13 |
+| `20261201-q3-repair-local-dev` | repair-local | qwen3.5:4b | dev | `af9d1ce` | no | 11/13 |
+| `20261201-q3-repair-local-pp0-dev` | repair-local-pp0 | qwen3.5:4b | dev | `af9d1ce` | no | 9/13 |
