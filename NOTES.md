@@ -2670,6 +2670,22 @@ alternated, the same day.
   already, so a pass here is reported with its exact McNemar value and not as settled.
 - Beside the totals: edits that do not apply, first-attempt resolves, `STUCK` and `REGRESSION`.
 
+**Result: 27 against 26 of 39, under the bar of 3. Stopped at dev; the served settings stay.**
+
+| Dev, 3 runs each, Ollama 0.40.19 | Control | Penalty 0 |
+|---|---|---|
+| Resolved, of 39 | **26** (7, 8, 11) | **27** (8, 10, 9) |
+| At attempt 1 | 23 | 22 |
+| Attempts: `SEARCH_NOT_FOUND` / `FORMAT_FAIL` / `REGRESSION` | 3 / 4 / 18 | 1 / 4 / 20 |
+
+- Runs `20261201-q1` to `-q3-repair-local-dev` and `-repair-local-pp0-dev`, `dirty: false`, `qwen3.5:4b`
+  build `d8b0f5e9760c`. No `STUCK` ending in either arm.
+- The first try (`20261201-p1`, `-p2`, Ollama 0.40.15) was dropped whole: Ollama updated itself to
+  0.40.19 at 12:09 in the middle of `-p2-repair-local-pp0-dev`. Its three complete runs: control 8 and
+  10, penalty 0 9 of 13. `-p1-repair-local-dev` has one `PROVIDER_ERROR` (a failed first load).
+- Other work ran on the laptop during the q runs (file hashing was over, but page rendering and a
+  stray process were not), so their speed is not a measurement.
+
 ## Next
 
 **Decisions that are yours**
