@@ -1,0 +1,184 @@
+<title>AeroPatch Model Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; figures break out to a wider track. Tokens follow docs/architecture.html. */
+:root {
+  --ground: #e9edf1; --paper: #ffffff; --ink: #1b1f24; --muted: #5a6470; --line: #d5dae0;
+  --accent: #1f5f99; --accent-soft: #e4eef8; --warn: #a15c00; --warn-soft: #fbefdc;
+  --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", Consolas, "Cascadia Mono", monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --ground: #0d1117; --paper: #151b23; --ink: #e4e8ee; --muted: #9aa5b1; --line: #2b333e;
+  --accent: #74aee6; --accent-soft: #15263a; --warn: #e2a453; --warn-soft: #2c2111; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --ground: #0d1117; --paper: #151b23; --ink: #e4e8ee; --muted: #9aa5b1; --line: #2b333e;
+  --accent: #74aee6; --accent-soft: #15263a; --warn: #e2a453; --warn-soft: #2c2111; color-scheme: dark; }
+body { background: var(--ground); color: var(--ink); font: 16px/1.6 var(--body); }
+main { max-width: 1080px; margin: 0 auto; padding-block: 40px 72px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2 { font-family: var(--display); line-height: 1.15; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 2.75rem); }
+h2 { font-size: 1.5rem; margin-top: 56px; }
+p { max-width: 65ch; margin: 12px 0 0; }
+code { font-family: var(--mono); font-size: 0.88em; overflow-wrap: anywhere; }
+figure { margin: 24px 0 0; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 20px; }
+.scroll { overflow-x: auto; }
+.scroll svg { display: block; width: 100%; height: auto; }
+.scroll svg text { font-family: var(--body); fill: currentColor; }
+.scroll svg .m { fill: var(--muted); }
+.scroll svg .a { fill: var(--accent); }
+.scroll svg .w { fill: var(--warn); }
+.scroll svg .b { fill: var(--paper); stroke: currentColor; }
+.scroll svg .hi { fill: var(--accent-soft); stroke: var(--accent); }
+.scroll svg .wa { fill: var(--warn-soft); stroke: var(--warn); }
+figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 14px; max-width: 75ch; }
+table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 0.93rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; color: var(--muted); }
+.tbl { margin-top: 20px; overflow-x: auto; }
+</style>
+
+<main>
+<h1>AeroPatch Model Architecture</h1>
+<p>AeroPatch asks a 4-billion-parameter model on a 4 GB laptop GPU to fix Python vulnerabilities. The model only writes edits. Code around it decides what it sees, what it may change, and whether a fix is offered. Drawn from the source and the served model's metadata on 2026-12-01.</p>
+
+<h2>How one fix travels</h2>
+<figure>
+<div class="scroll"><svg viewBox="0 0 1200 500" style="min-width:860px" role="img" aria-label="A finding goes from scanner to prompt to model; the answer passes an edit parser, safety gates, an offline container and a re-scan before a label decides between offering a patch and sending the failure back to the prompt.">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+</defs>
+<rect x="6" y="14" width="934" height="476" rx="6" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-dasharray="6 5"/>
+<text x="20" y="38" font-size="13" font-weight="600" class="m">This laptop</text>
+<g font-size="13" text-anchor="middle">
+<rect class="b" x="20" y="70" width="130" height="58" rx="4"/><text x="85" y="95">Your project</text><text x="85" y="113" font-size="11" class="m">Python files</text>
+<rect class="b" x="212" y="70" width="130" height="58" rx="4"/><text x="277" y="95">Scanners</text><text x="277" y="113" font-size="11" class="m">Opengrep, Bandit</text>
+<rect class="b" x="404" y="70" width="130" height="58" rx="4"/><text x="469" y="95">Context</text><text x="469" y="113" font-size="11" class="m">tree-sitter, max 2 callers</text>
+<rect class="b" x="596" y="70" width="130" height="58" rx="4"/><text x="661" y="95">Prompt</text><text x="661" y="113" font-size="11" class="m">blocked if a secret</text>
+<rect class="b" x="788" y="70" width="130" height="58" rx="4"/><text x="853" y="95">Router</text><text x="853" y="113" font-size="11" class="m">next plan entry</text>
+<rect class="hi" x="788" y="196" width="130" height="58" rx="4" stroke-width="2"/><text x="853" y="221" font-weight="600">Qwen3.5-4B</text><text x="853" y="239" font-size="11" class="m">Ollama, on the GPU</text>
+<rect class="b" x="1050" y="70" width="130" height="58" rx="4"/><text x="1115" y="95">Frontier model</text><text x="1115" y="113" font-size="11" class="m">optional, off-machine</text>
+<rect class="b" x="788" y="330" width="130" height="58" rx="4"/><text x="853" y="355">Edit parser</text><text x="853" y="373" font-size="11" class="m">SEARCH must match</text>
+<rect class="b" x="596" y="330" width="130" height="58" rx="4"/><text x="661" y="355">Safety gates</text><text x="661" y="373" font-size="11" class="m">scope, size, imports</text>
+<rect x="394" y="304" width="150" height="94" rx="5" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-dasharray="4 4"/><text x="469" y="320" font-size="11" class="m">no network</text>
+<rect class="b" x="404" y="330" width="130" height="58" rx="4"/><text x="469" y="355">Sandbox</text><text x="469" y="373" font-size="11" class="m">attack + your tests</text>
+<rect class="b" x="212" y="330" width="130" height="58" rx="4"/><text x="277" y="355">Re-scan</text><text x="277" y="373" font-size="11" class="m">same rule, again</text>
+<rect class="b" x="20" y="330" width="130" height="58" rx="4"/><text x="85" y="355">Label</text><text x="85" y="373" font-size="11" class="m">offer or retry</text>
+<rect class="hi" x="20" y="424" width="130" height="52" rx="4"/><text x="85" y="446">Candidate patch</text><text x="85" y="463" font-size="11" class="m">you apply or undo</text>
+</g>
+<g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar)">
+<path d="M150 99H210"/><path d="M342 99H402"/><path d="M534 99H594"/><path d="M726 99H786"/>
+<path d="M853 128V194"/><path d="M918 99H1048" stroke-dasharray="5 4"/>
+<path d="M853 254V328"/><path d="M1115 128V359H920" stroke-dasharray="5 4"/>
+<path d="M788 359H728"/><path d="M596 359H536"/><path d="M404 359H344"/><path d="M212 359H152"/>
+<path d="M85 388V422"/>
+</g>
+<g stroke="var(--warn)" stroke-width="1.8" fill="none">
+<path d="M85 330V280H661V136"/><path d="M657 144L661 130L665 144z" fill="var(--warn)"/>
+<path d="M661 330V280"/><path d="M810 330V280H661"/>
+</g>
+<g font-size="11" text-anchor="middle">
+<text x="180" y="91" class="m">reads</text><text x="372" y="91" class="m">finding</text><text x="564" y="91" class="m">snippet</text><text x="756" y="91" class="m">messages</text>
+<text x="995" y="91" class="m">cascade, try 3</text>
+<text x="845" y="164" text-anchor="end" class="m">tries 1 and 2, or all 3</text>
+<text x="862" y="314" text-anchor="start" class="m">answer text</text>
+<text x="758" y="351" class="m">edits</text><text x="570" y="351" class="m">diff</text><text x="373" y="351" class="m">results</text><text x="181" y="351" class="m">rule left?</text>
+<text x="94" y="410" text-anchor="start" class="m">offered</text>
+<text x="373" y="270" class="w" font-size="12">not offered: the failure goes back as the next message</text>
+</g>
+</svg></div>
+<figcaption>The orange path is the repair loop. A bad edit, a rejected gate and a failed test all return to the prompt, within three tries. Dashed arrows leave the laptop, and only in a configuration that names a frontier model. The label is computed by code; the model never grades itself.</figcaption>
+</figure>
+
+<h2>Inside the model</h2>
+<figure>
+<div class="scroll"><svg viewBox="0 0 900 316" style="min-width:720px" role="img" aria-label="Thirty-two blocks in eight groups of four; one block of each four uses full attention and keeps a cache that grows with the prompt, the other three carry a fixed-size state.">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-size="12" text-anchor="middle">
+<text x="50" y="58">tokens in</text><text x="50" y="74" font-size="11" class="m">2,560 wide</text>
+<text x="848" y="58">next token</text><text x="848" y="74" font-size="11" class="m">sampled</text>
+</g>
+<g stroke="currentColor" stroke-width="1.5" marker-end="url(#ar2)"><path d="M92 62H118"/><path d="M782 62H806"/></g>
+<g class="b">
+<path class="b" d="M122 40h16v44h-16zM142 40h16v44h-16zM162 40h16v44h-16zM204 40h16v44h-16zM224 40h16v44h-16zM244 40h16v44h-16zM286 40h16v44h-16zM306 40h16v44h-16zM326 40h16v44h-16zM368 40h16v44h-16zM388 40h16v44h-16zM408 40h16v44h-16zM450 40h16v44h-16zM470 40h16v44h-16zM490 40h16v44h-16zM532 40h16v44h-16zM552 40h16v44h-16zM572 40h16v44h-16zM614 40h16v44h-16zM634 40h16v44h-16zM654 40h16v44h-16zM696 40h16v44h-16zM716 40h16v44h-16zM736 40h16v44h-16z"/>
+</g>
+<path class="hi" stroke-width="2" d="M182 40h16v44h-16zM264 40h16v44h-16zM346 40h16v44h-16zM428 40h16v44h-16zM510 40h16v44h-16zM592 40h16v44h-16zM674 40h16v44h-16zM756 40h16v44h-16z"/>
+<text x="447" y="24" font-size="12" text-anchor="middle" class="m">32 blocks: 8 groups of 4</text>
+<path d="M120 92L90 150M200 92L790 150" stroke="currentColor" stroke-opacity=".35" fill="none"/>
+<g font-size="13" text-anchor="middle">
+<rect class="b" x="90" y="154" width="140" height="62" rx="4"/><text x="160" y="181">Recurrent block</text><text x="160" y="200" font-size="11" class="m">+ feed-forward 9,216</text>
+<rect class="b" x="276" y="154" width="140" height="62" rx="4"/><text x="346" y="181">Recurrent block</text><text x="346" y="200" font-size="11" class="m">+ feed-forward 9,216</text>
+<rect class="b" x="462" y="154" width="140" height="62" rx="4"/><text x="532" y="181">Recurrent block</text><text x="532" y="200" font-size="11" class="m">+ feed-forward 9,216</text>
+<rect class="hi" x="648" y="154" width="142" height="62" rx="4" stroke-width="2"/><text x="719" y="181" font-weight="600">Full attention</text><text x="719" y="200" font-size="11" class="m">16 heads, 4 key/value</text>
+</g>
+<g stroke="currentColor" stroke-width="1.5" marker-end="url(#ar2)"><path d="M230 185H274"/><path d="M416 185H460"/><path d="M602 185H646"/></g>
+<path d="M90 236V246H602V236" fill="none" stroke="currentColor" stroke-opacity=".6"/>
+<text x="346" y="268" font-size="12" text-anchor="middle">state stays the same size as the prompt grows</text>
+<path d="M648 236V246H790V236" fill="none" stroke="var(--accent)" stroke-width="1.5"/>
+<text x="719" y="268" font-size="12" text-anchor="middle" class="a">cache grows with every token</text>
+<text x="719" y="288" font-size="11" text-anchor="middle" class="m">about 256 MiB at 8,192 tokens</text>
+</svg></div>
+<figcaption>Only one block in four keeps a cache for every token. At 16-bit, the eight together need about 256 MiB at the 8,192-token limit; 32 such blocks would need 1 GiB. The figure is calculated from the metadata, not measured. The model file lists an interval of 4; placing the attention block last in each group is how it is drawn here.</figcaption>
+</figure>
+<div class="tbl"><table>
+<thead><tr><th>Served model</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Weights</td><td>Qwen3.5-4B, untuned, Apache-2.0, 4.2 billion parameters, 4-bit <code>Q4_K_M</code></td></tr>
+<tr><td>On the laptop</td><td>All layers on an RTX 3050 (4 GB); 3,043 MiB peak and 46.5 tokens a second, measured in the Week 4 ablations</td></tr>
+<tr><td>Per request</td><td>8,192-token window, at most 1,024 tokens out, thinking off</td></tr>
+<tr><td>Model limit</td><td>262,144 tokens, far above what 4 GB can hold</td></tr>
+<tr><td>Unused here</td><td>The vision and tool-calling abilities of the model</td></tr>
+</tbody></table></div>
+
+<h2>Where the sampling settings come from</h2>
+<p>The client sends some settings with each request. Ollama fills in the rest from the model's own file. The penalty on repeated tokens came in that second way, and an edit has to repeat existing lines exactly.</p>
+<figure>
+<div class="scroll"><svg viewBox="0 0 900 300" style="min-width:720px" role="img" aria-label="In repair-local the presence penalty 1.5 reaches the sampler from the model file; in repair-local-pp0 the request sends 0, which replaces it. All other settings are the same.">
+<defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-size="13">
+<text x="20" y="26" font-weight="600">repair-local</text><text x="470" y="26" font-weight="600">repair-local-pp0</text>
+<text x="470" y="44" font-size="11" class="m">one value added to the request</text><text x="20" y="44" font-size="11" class="m">local runs before 2026-12-01</text>
+</g>
+<path d="M450 12V288" stroke="currentColor" stroke-opacity=".25"/>
+<g font-size="12">
+<rect class="b" x="20" y="62" width="180" height="84" rx="4"/><text x="32" y="84" font-weight="600">Request</text><text x="32" y="104" class="m">temperature, top_p 0.9</text><text x="32" y="122" class="m">window, output limit</text>
+<rect class="b" x="20" y="180" width="180" height="84" rx="4"/><text x="32" y="202" font-weight="600">Model file</text><text x="32" y="222" class="m">top_k 20</text><text x="32" y="242" class="w" font-weight="600">presence_penalty 1.5</text>
+<rect class="b" x="300" y="122" width="126" height="84" rx="4"/><text x="363" y="158" text-anchor="middle" font-weight="600">Sampler</text><text x="363" y="180" text-anchor="middle" class="w">penalty 1.5</text>
+<rect class="b" x="470" y="62" width="180" height="84" rx="4"/><text x="482" y="84" font-weight="600">Request</text><text x="482" y="104" class="m">temperature, top_p 0.9</text><text x="482" y="128" class="a" font-weight="600">presence_penalty 0</text>
+<rect class="b" x="470" y="180" width="180" height="84" rx="4"/><text x="482" y="202" font-weight="600">Model file</text><text x="482" y="222" class="m">top_k 20</text><text x="482" y="242" class="m" text-decoration="line-through">presence_penalty 1.5</text>
+<rect class="hi" x="752" y="122" width="126" height="84" rx="4" stroke-width="2"/><text x="815" y="158" text-anchor="middle" font-weight="600">Sampler</text><text x="815" y="180" text-anchor="middle" class="a">penalty 0</text>
+</g>
+<g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar3)">
+<path d="M200 104L298 148"/><path d="M200 222L298 182"/><path d="M650 104L750 148"/><path d="M650 222L750 182"/>
+</g>
+<g font-size="11" class="m"><text x="236" y="104">overrides</text><text x="238" y="228">fills the gaps</text><text x="688" y="104">overrides</text><text x="688" y="228">fills the gaps</text></g>
+</svg></div>
+<figcaption>The single difference tested on 2026-12-01. Penalty 0 fixed 27 of 39 on the development set against 26 with the penalty. The pass mark, written before the runs, was at least 3 more, so the served settings stay as on the left.</figcaption>
+</figure>
+
+<h2>What stops a bad answer</h2>
+<div class="tbl"><table>
+<thead><tr><th>Check</th><th>Rejects</th><th>What happens next</th></tr></thead>
+<tbody>
+<tr><td>Secret filter</td><td>A prompt holding a key or password</td><td>The run stops; nothing is sent to any model</td></tr>
+<tr><td>Repeat check</td><td>The same edit as an earlier try</td><td>One more request at temperature 0.8, then that model is dropped (<code>STUCK</code>)</td></tr>
+<tr><td>Edit parser</td><td>Text that is not an edit, or a SEARCH part not found exactly once</td><td>The exact error goes back to the model</td></tr>
+<tr><td>Safety gates</td><td>Forbidden or out-of-scope files, over 3 files or 60 changed lines, broken syntax, removed functions, risky imports, check-silencing comments</td><td>The reasons go back; nothing runs</td></tr>
+<tr><td>Sandbox</td><td>A failing attack test or regression test. No network, read-only root, all capabilities dropped, 2 GB, 2 CPUs, 256 processes, 300 seconds</td><td>A redacted failure summary goes back</td></tr>
+<tr><td>Re-scan</td><td>The same scanner rule still firing</td><td>The <code>fix</code> command withholds the offer and tells the model</td></tr>
+</tbody></table></div>
+<p>On your own project there is no ready-made attack test. The Test level runs your tests and the re-scan. The Suggest level runs only the gates and the re-scan, and its label says the fix was not tested.</p>
+
+<h2>Which model gets which try</h2>
+<div class="tbl"><table>
+<thead><tr><th>Plan</th><th>Try 1</th><th>Try 2</th><th>Try 3</th><th>Hand-built test</th><th>Real CVEs</th></tr></thead>
+<tbody>
+<tr><td>Local only, untuned (served)</td><td>Qwen</td><td>Qwen</td><td>Qwen</td><td>38 of 54 (70%)</td><td>7 of 20 (35%)</td></tr>
+<tr><td>Local only, fine-tuned v2</td><td>v2</td><td>v2</td><td>v2</td><td>32 of 54 (59%)</td><td>3 of 20 (15%)</td></tr>
+<tr><td>Cascade</td><td>Qwen</td><td>Qwen</td><td>Opus 5.5</td><td>54 of 54 (100%)</td><td>18 of 20 (90%)</td></tr>
+</tbody></table></div>
+<p>The published runs, two pooled per cell. Tries run at temperature 0.2, then 0.4. Fine-tuning used Kaggle because it needs about 10 to 13 GB of GPU memory. Retraining v2 scored 29 of 54. A later version trained on the model's own verified fixes scored 38 against 41 for an untuned control run the same day, too close to call, so the untuned model stays in service.</p>
+</main>

@@ -2656,6 +2656,36 @@ The shapes:
 tries' saved record in `fixes/<n>/`; the page keeps them in memory. Screenshots and the
 architecture image are in `docs/images/`.
 
+## Sampling penalty off (2026-12-01, Ollama 0.40.15)
+
+The test of "Next" item 6, on your request to improve the model. `repair-local-pp0` is
+`repair-local` with `presence_penalty` 0; nothing else in the request changes.
+
+**How it is read, written before the runs.** The library `qwen3.5:4b` for both arms, `--jobs 1`,
+alternated, the same day.
+- **Dev, 3 runs each (39 scenario runs an arm).** At least 3 above the control: go to test. Anything
+  less: stop, the served settings stay.
+- **Test, 2 runs each, alternated (54 an arm)**, only then: 4 or more above is a gain (D20's bar),
+  4 or more below a loss, anything between no difference shown. Test has judged several variants
+  already, so a pass here is reported with its exact McNemar value and not as settled.
+- Beside the totals: edits that do not apply, first-attempt resolves, `STUCK` and `REGRESSION`.
+
+**Result: 27 against 26 of 39, under the bar of 3. Stopped at dev; the served settings stay.**
+
+| Dev, 3 runs each, Ollama 0.40.19 | Control | Penalty 0 |
+|---|---|---|
+| Resolved, of 39 | **26** (7, 8, 11) | **27** (8, 10, 9) |
+| At attempt 1 | 23 | 22 |
+| Attempts: `SEARCH_NOT_FOUND` / `FORMAT_FAIL` / `REGRESSION` | 3 / 4 / 18 | 1 / 4 / 20 |
+
+- Runs `20261201-q1` to `-q3-repair-local-dev` and `-repair-local-pp0-dev`, `dirty: false`, `qwen3.5:4b`
+  build `d8b0f5e9760c`. No `STUCK` ending in either arm.
+- The first try (`20261201-p1`, `-p2`, Ollama 0.40.15) was dropped whole: Ollama updated itself to
+  0.40.19 at 12:09 in the middle of `-p2-repair-local-pp0-dev`. Its three complete runs: control 8 and
+  10, penalty 0 9 of 13. `-p1-repair-local-dev` has one `PROVIDER_ERROR` (a failed first load).
+- Other work ran on the laptop during the q runs (file hashing was over, but page rendering and a
+  stray process were not), so their speed is not a measurement.
+
 ## Next
 
 **Decisions that are yours**
@@ -2704,7 +2734,7 @@ architecture image are in `docs/images/`.
    rebuilt from commit `f43f77a` with the command of the D17 section. **The Week 4 plan is
    `docs/14-timeline-part5.md`** (2026-10-16): what D20 already covers, the cuts and their
    reasons, the frontier-model decision, and the adversarial scenarios.
-6. **Every local run so far very likely used `presence_penalty 1.5` and `top_k 20`** (found
+6. (Tested 2026-12-01, "Sampling penalty off": no gain.) **Every local run so far very likely used `presence_penalty 1.5` and `top_k 20`** (found
    2026-10-12, read from the files, not tested). They are in the Modelfile of the library
    `qwen3.5:4b`, a Modelfile parameter applies unless the request overrides it, and
    `local_client.py` sends temperature, `top_p`, the context size, the GPU layers and the token

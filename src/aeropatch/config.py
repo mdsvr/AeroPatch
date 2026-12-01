@@ -100,6 +100,10 @@ CONFIGS: dict[str, dict] = {
     # budget and the wall clock are raised; the client reads message.content, not the thinking.
     "repair-local-think": {"attempt_plan": ["local", "local", "local"], "local_think": True,
                            "max_tokens_local": 4096, "scenario_wallclock_s": 1800},
+    # NOTES "Next" item 6: the library model's Modelfile sets presence_penalty 1.5, which the client
+    # never overrode, and an edit must copy its SEARCH lines exactly. Only the penalty changes.
+    "repair-local-pp0": {"attempt_plan": ["local", "local", "local"],
+                         "local_options": {"presence_penalty": 0.0}},
     # Quant ablation, Q8_0 (4.48 GB): 25 layers on the GPU peak at 3,771 MiB with a 4,508-token
     # prompt at 8k context, 26 reach 3,913 (2026-10-16). The rest runs on the CPU at about
     # 14.5 tok/s, so the wall clock is raised and speed is reported apart from accuracy.

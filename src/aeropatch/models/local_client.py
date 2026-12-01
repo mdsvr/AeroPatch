@@ -45,6 +45,8 @@ def generate(messages: list[dict], system: str, cfg: dict, temperature: float, o
             "num_ctx": cfg["local_num_ctx"],
             "num_gpu": cfg.get("local_num_gpu", -1),
             "num_predict": cfg["max_tokens_local"],
+            # Sampling values the Modelfile would otherwise decide; unset in every config before 2026-12-01.
+            **cfg.get("local_options", {}),
         },
     }
     if cfg.get("local_format"):  # a JSON schema the answer must follow (the check's judge, Phase C)

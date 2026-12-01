@@ -490,6 +490,6 @@ weights are distributed here.
 - A larger executable benchmark (PatchEval, Vul4Py), so that gains under 4 of 54 become visible.
 - RL with a sandbox reward (GRPO), or preference pairs against fixes that break regression tests.
 - A shorter escalation prompt, so the cascade saves more than it does now.
-- Whether Ollama's repetition penalty hurts exact SEARCH copying, and headers copied into edits on
-  long files: each a dev experiment and a new config.
+- Headers copied into edits on long files: a dev experiment and a new config. (Ollama's repetition
+  penalty was tested on 2026-12-01: 27 against 26 of 39 on dev, no change.)
 - Dependency-upgrade remediation (pip-audit findings).
