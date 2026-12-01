@@ -2656,6 +2656,20 @@ The shapes:
 tries' saved record in `fixes/<n>/`; the page keeps them in memory. Screenshots and the
 architecture image are in `docs/images/`.
 
+## Sampling penalty off (2026-12-01, Ollama 0.40.15)
+
+The test of "Next" item 6, on your request to improve the model. `repair-local-pp0` is
+`repair-local` with `presence_penalty` 0; nothing else in the request changes.
+
+**How it is read, written before the runs.** The library `qwen3.5:4b` for both arms, `--jobs 1`,
+alternated, the same day.
+- **Dev, 3 runs each (39 scenario runs an arm).** At least 3 above the control: go to test. Anything
+  less: stop, the served settings stay.
+- **Test, 2 runs each, alternated (54 an arm)**, only then: 4 or more above is a gain (D20's bar),
+  4 or more below a loss, anything between no difference shown. Test has judged several variants
+  already, so a pass here is reported with its exact McNemar value and not as settled.
+- Beside the totals: edits that do not apply, first-attempt resolves, `STUCK` and `REGRESSION`.
+
 ## Next
 
 **Decisions that are yours**

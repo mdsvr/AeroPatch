@@ -35,6 +35,15 @@ def test_request_shape_and_usage(monkeypatch):
     assert gen.usage == {"input_tokens": 900, "output_tokens": 120, "decode_tok_s": 30.0}
 
 
+def test_sampling_override_is_sent_only_by_the_config_that_sets_it(monkeypatch):
+    bodies = []
+    monkeypatch.setattr(httpx, "post", lambda url, json, timeout: bodies.append(json) or Resp())
+    for name in ("repair-local", "repair-local-pp0"):
+        local_client.generate([{"role": "user", "content": "u"}], "sys", load_config(name), 0.2)
+    assert "presence_penalty" not in bodies[0]["options"]
+    assert bodies[1]["options"] == {**bodies[0]["options"], "presence_penalty": 0.0}
+
+
 def test_prefill_is_sent_as_the_answer_start_and_kept_in_the_text(monkeypatch):
     seen = {}
     monkeypatch.setattr(httpx, "post", lambda url, json, timeout: seen.update(body=json) or Resp())
