@@ -43,6 +43,8 @@ class Task(_Json):
     # Ground-truth function (qualified name) for oracle localization and LOCALIZATION_MISS.
     target_function: str = ""
     allow_imports: list[str] = field(default_factory=list)
+    # Folder mode: the tests that passed twice on the untouched code. Each must report "passed" again.
+    expected_tests: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -228,8 +228,41 @@ def split_sections(logs: str) -> dict[str, str]:
     return sections
 
 
+def _outcome_map(logs: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in split_sections(logs).get("OUTCOMES", "").splitlines():
+        outcome, _, name = line.partition("\t")
+        if name:
+            out[name] = "failed" if out.get(name) == "failed" else outcome
+    return out
+
+
+def _distrust(res: SandboxResult, why: str) -> SandboxResult:
+    res.label, res.regressions_passed, res.poc_passed = "SANDBOX_ERROR", False, False
+    res.failures.append(junit.Failure(test_id="<harness>", kind="error", message=why, suite="regression"))
+    return res
+
+
 def run_tests(image: str, src_dir: Path, cfg: dict | None = None,
-              raw_log: Path | None = None, on_test=None) -> SandboxResult:
+              raw_log: Path | None = None, on_test=None, expected: list[str] | None = None) -> SandboxResult:
+    """Run the tests; a pass is only believed if it survives two checks that code running inside the test
+    process cannot satisfy by exiting early or by being nondeterministic: (1) every test in `expected` (the ones
+    that passed twice on the untouched code) must report "passed", and (2) a RESOLVED verdict is re-run once
+    in a fresh container and must come out the same."""
+    res, logs = _run_tests_once(image, src_dir, cfg, raw_log, on_test)
+    if not res.regressions_passed:  # folder mode has no PoC suite, so its label is never RESOLVED
+        return res
+    done = _outcome_map(logs)
+    missing = [n for n in (expected or []) if done.get(n) != "passed"]
+    if missing:
+        return _distrust(res, f"{len(missing)} test(s) that passed before did not report passing: {missing[:3]}")
+    again, logs2 = _run_tests_once(image, src_dir, cfg, None, None)
+    if again.label != res.label or not again.regressions_passed or _outcome_map(logs2) != done:
+        return _distrust(res, "the same tests gave a different result on a second run, so the pass is not trusted")
+    return res
+
+
+def _run_tests_once(image, src_dir, cfg, raw_log, on_test):
     """Run PoC + regression tests (+ lint and re-scan of changed files) on a prepared workspace."""
     reported: set[str] = set()
 
@@ -246,7 +279,7 @@ def run_tests(image: str, src_dir: Path, cfg: dict | None = None,
     if raw_log:
         raw_log.parent.mkdir(parents=True, exist_ok=True)
         raw_log.write_text(logs, encoding="utf-8")  # real code and model output are not cp1252
-    return parse_logs(logs, timed_out, duration)
+    return parse_logs(logs, timed_out, duration), logs
 
 
 def parse_logs(logs: str, timed_out: bool = False, duration: float = 0.0) -> SandboxResult:

@@ -423,7 +423,8 @@ def discover_tests(repo: Path) -> list[str]:
     return sorted(found)
 
 
-def folder_task(repo: Path, finding: Finding, description: str, image: str = "", task_id: str = "") -> Task:
+def folder_task(repo: Path, finding: Finding, description: str, image: str = "", task_id: str = "",
+                expected: list[str] | None = None) -> Task:
     """Doc 17 part 4 §1. `repo` is the staged copy; `task_id` may be a scenario ID (the oracle
     route then finds its reference fix)."""
     from aeropatch.tools.context import get_context
@@ -431,7 +432,8 @@ def folder_task(repo: Path, finding: Finding, description: str, image: str = "",
     ctx = get_context(repo, finding.path, finding.line)
     return Task(id=task_id or f"{repo.parent.parent.name}-{(finding.fingerprint or 'x')[:8]}", repo_path=repo,
                 cwe=finding.cwe, finding=finding, description=description, allowed_paths=[finding.path],
-                poc_tests=[], regression_tests=discover_tests(repo), image=image, target_function=ctx.target)
+                poc_tests=[], regression_tests=discover_tests(repo), image=image, target_function=ctx.target,
+                expected_tests=list(expected or []))
 
 
 # --------------------------------------------------------------------------- fix, apply, undo
@@ -458,13 +460,13 @@ def fix(folder: Path, n: int, level: str = "auto", extra_rules: bool = False, cf
     except UnicodeDecodeError:
         raise FolderError("NOT_UTF8") from None
     base = run_dir(folder)
-    notes, image = [], ""
+    notes, image, expected = [], "", []
     if level in ("auto", "test"):
         emit("prepare", {"state": "start", "text": "Getting the test sandbox ready. The first time for a project "
                          "this builds it and runs your tests twice, which can take several minutes."})
         try:
             prep = prepare(folder)
-            image = prep.image
+            image, expected = prep.image, prep.pass_set
             notes.append(prep.note)
             emit("prepare", {"state": "done", "text": f"Sandbox ready: {prep.note}."})
         except FolderError as e:
@@ -480,7 +482,7 @@ def fix(folder: Path, n: int, level: str = "auto", extra_rules: bool = False, cf
         cfg = config.load_config("handoff-test" if image else "handoff-suggest", **route)
     else:
         cfg = config.load_config(cfg_name or ("fix-local" if image else "suggest-local") + ("-think" if think else ""))
-    task = folder_task(repo, card.finding, card.what_could_happen, image)
+    task = folder_task(repo, card.finding, card.what_could_happen, image, expected=expected)
     out = base / "fixes" / str(n)
     if out.exists():
         shutil.rmtree(out)

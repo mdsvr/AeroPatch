@@ -350,3 +350,52 @@ def test_an_image_from_an_older_harness_is_rebuilt_not_reused(monkeypatch):
     Img.labels = {"aeropatch.harness": sandbox._harness_version()}
     assert sandbox.image_exists("t") is True
     assert f"aeropatch.harness={sandbox._harness_version()}" in sandbox._build_cmd(Path("D"), Path("."), "t")
+
+
+# ------------------------------------------------------------------ round 4: a pass must survive completeness and a re-run
+
+def _fake_once(monkeypatch, results):
+    from aeropatch.contracts import SandboxResult
+    from aeropatch.sandbox import sandbox
+    calls = iter(results)
+
+    def once(*a, **k):
+        label, outcomes = next(calls)
+        n = "000102030405060708090a0b0c0d0e0f"
+        logs = (f"===AEROPATCH-NONCE:{n}===\n===AEROPATCH:{n}:OUTCOMES===\n"
+                + "".join(f"{o}\t{t}\n" for t, o in outcomes.items()))
+        return SandboxResult(applied=True, label=label, regressions_passed=label == "RESOLVED"), logs
+    monkeypatch.setattr(sandbox, "_run_tests_once", once)
+    return sandbox
+
+
+def test_early_exit_that_skips_expected_tests_is_not_believed(monkeypatch):
+    sb = _fake_once(monkeypatch, [("RESOLVED", {"t::a": "passed"})])  # t::b never reported
+    res = sb.run_tests("img", Path("."), expected=["t::a", "t::b"])
+    assert res.label == "SANDBOX_ERROR" and not res.regressions_passed
+
+
+def test_a_pass_that_does_not_repeat_is_not_believed(monkeypatch):
+    sb = _fake_once(monkeypatch, [("RESOLVED", {"t::a": "passed"}), ("POC_FAIL", {"t::a": "failed"})])
+    assert sb.run_tests("img", Path("."), expected=["t::a"]).label == "SANDBOX_ERROR"
+
+
+def test_a_pass_with_different_outcomes_on_rerun_is_not_believed(monkeypatch):
+    sb = _fake_once(monkeypatch, [("RESOLVED", {"t::a": "passed"}), ("RESOLVED", {"t::a": "passed", "t::x": "passed"})])
+    assert sb.run_tests("img", Path("."), expected=["t::a"]).label == "SANDBOX_ERROR"
+
+
+def test_an_honest_pass_is_confirmed_and_a_failure_is_not_rerun(monkeypatch):
+    sb = _fake_once(monkeypatch, [("RESOLVED", {"t::a": "passed"}), ("RESOLVED", {"t::a": "passed"})])
+    assert sb.run_tests("img", Path("."), expected=["t::a"]).label == "RESOLVED"
+    sb = _fake_once(monkeypatch, [("POC_FAIL", {"t::a": "failed"})])  # one result only: a second run would raise
+    assert sb.run_tests("img", Path("."), expected=["t::a"]).label == "POC_FAIL"
+
+
+def test_folder_mode_pass_without_a_poc_suite_is_also_checked(monkeypatch):
+    from aeropatch.contracts import SandboxResult
+    from aeropatch.sandbox import sandbox
+    logs = "===AEROPATCH-NONCE:" + "0" * 32 + "===\n===AEROPATCH:" + "0" * 32 + ":OUTCOMES===\n"
+    monkeypatch.setattr(sandbox, "_run_tests_once",
+                        lambda *a, **k: (SandboxResult(applied=True, label="POC_FAIL", regressions_passed=True), logs))
+    assert sandbox.run_tests("img", Path("."), expected=["t::a"]).label == "SANDBOX_ERROR"

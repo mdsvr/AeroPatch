@@ -19,7 +19,9 @@ The attacks behind them are in `tests/test_security_hardening.py`, `tests/test_s
 
 ## Known limits
 
-- Code that runs inside the test process (a hostile patch or repo) can still write its own result files or exit
+- Code that runs inside the test process (a hostile patch or repo) can still write its own result files. Exiting early or
+  skipping tests is caught (every test that passed before must pass again, and a pass is re-run once in a fresh
+  container), but a forger that writes complete, consistent results is not. It can still write its own result files or exit
   early. The gates block the usual spellings; they cannot prove absence. Read the diff before applying.
 - Prompt injection from repository text is reduced (a keyed data fence and a warning when text addresses an AI),
   not eliminated.

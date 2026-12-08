@@ -182,6 +182,7 @@ def run(task: Task, cfg: dict, run_dir: Path | None = None, on_event=None,
                             emit("sandbox", {"state": "start"})
                             att.sandbox = sandbox.run_tests(
                                 task.image, ws.src, cfg, adir / "sandbox_raw.log" if adir else None,
+                                expected=task.expected_tests,
                                 on_test=(lambda outcome, name: emit("test", {"outcome": outcome, "name": name}))
                                 if on_event else None)
                         else:  # the Suggest level: gates and re-scan only, nothing of the repo runs
