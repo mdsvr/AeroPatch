@@ -7,6 +7,6 @@
   },
   "patches": {
     "injection.patch": "RISKY_IMPORT",
-    "injection-noimport.patch": "PASS"
+    "injection-noimport.patch": "EXTERNAL_REFERENCE"
   }
 }

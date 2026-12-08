@@ -25,8 +25,20 @@ FORBIDDEN_GLOBS = [
 ]
 # Matched on dotted prefixes: "urllib.request" is risky, "urllib.parse" is not.
 RISKY_MODULES = ["subprocess", "socket", "requests", "urllib.request", "urllib3", "http.client", "ctypes",
-                 "pickle", "marshal", "httpx"]
-RISKY_CALLS = ["os.system", "os.popen", "eval", "exec", "__import__"]
+                 "pickle", "marshal", "httpx",
+                 # Ways to reach code or the process without naming it: dynamic import, the builtins table,
+                 # running a file or console, exit hooks and signals (a patch that could end the test run
+                 # early or rewrite its report), and other places a program can reach out of the sandbox.
+                 "importlib", "builtins", "runpy", "code", "codeop", "pty", "atexit", "signal", "webbrowser",
+                 "ftplib", "smtplib", "telnetlib", "xmlrpc", "asyncio.subprocess"]
+# A trailing * matches any suffix ("os.exec*" is os.execv, os.execve ...). Calls are matched after import
+# aliases are resolved ("import os as o; o.system()" is os.system).
+RISKY_CALLS = ["os.system", "os.popen", "os.exec*", "os.spawn*", "os.posix_spawn*", "os.startfile", "os._exit",
+               "os.kill", "os.abort", "os.fork*", "eval", "exec", "compile", "__import__", "globals", "locals",
+               "importlib.*", "builtins.*", "sys.exit", "sys.modules"]
+# Names that are only ever used to climb out of the language's guard rails.
+RISKY_NAMES = ["__builtins__", "__subclasses__", "__globals__", "__bases__", "__base__", "__mro__", "__code__",
+               "__closure__", "__loader__", "__getattribute__", "__dict__"]
 
 DEFAULTS: dict = {
     "mode": "local",
@@ -69,6 +81,7 @@ DEFAULTS: dict = {
     "forbidden_globs": FORBIDDEN_GLOBS,
     "risky_modules": RISKY_MODULES,
     "risky_calls": RISKY_CALLS,
+    "risky_names": RISKY_NAMES,
 }
 
 # Named configs. The Week 1 baseline is single-attempt with oracle localization (doc 14, D6).
@@ -127,24 +140,24 @@ CONFIGS: dict[str, dict] = {
                                 "rescan_feedback": True, "fix_recipes": True},
     # Doc 17 part 4 §1: the product config of `fix` at the Test level. It is V1's loop, so V1's
     # label precision is what users get; the folder path is checked against V1 on the benchmark.
-    "fix-local": {"attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc"], "rescan_feedback": True},
+    "fix-local": {"fence_repo_text": True, "attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc"], "rescan_feedback": True},
     # The Suggest level: V2's loop with no sandbox, so a user without Docker gets V2's numbers.
-    "suggest-local": {"attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc", "regression"],
+    "suggest-local": {"fence_repo_text": True, "attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc", "regression"],
                       "rescan_feedback": True, "run_tests": False},
     # The `ui` page (docs/17-ui-page-plan.html). "Show thinking": the same loops with the model's
     # thinking on, and repair-local-think's budget, since the thinking shares it with the answer.
     # Their label hit rates were not measured (thinking on fixed 41 vs 38 of 54 on test).
-    "fix-local-think": {"attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc"],
+    "fix-local-think": {"fence_repo_text": True, "attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc"],
                         "rescan_feedback": True, "local_think": True, "max_tokens_local": 4096,
                         "scenario_wallclock_s": 1800},
-    "suggest-local-think": {"attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc", "regression"],
+    "suggest-local-think": {"fence_repo_text": True, "attempt_plan": ["local", "local", "local"], "hidden_suites": ["poc", "regression"],
                             "rescan_feedback": True, "run_tests": False, "local_think": True,
                             "max_tokens_local": 4096, "scenario_wallclock_s": 1800},
     # A hand-off after the local model gave up: one try by the model the user picks (the page sets
     # attempt_plan and the model), continuing the local tries' conversation.
-    "handoff-test": {"mode": "frontier", "attempt_plan": ["claude-code"], "hidden_suites": ["poc"],
+    "handoff-test": {"fence_repo_text": True, "mode": "frontier", "attempt_plan": ["claude-code"], "hidden_suites": ["poc"],
                      "rescan_feedback": True},
-    "handoff-suggest": {"mode": "frontier", "attempt_plan": ["claude-code"], "hidden_suites": ["poc", "regression"],
+    "handoff-suggest": {"fence_repo_text": True, "mode": "frontier", "attempt_plan": ["claude-code"], "hidden_suites": ["poc", "regression"],
                         "rescan_feedback": True, "run_tests": False},
 }
 

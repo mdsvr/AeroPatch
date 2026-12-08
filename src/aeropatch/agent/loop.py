@@ -65,7 +65,8 @@ def run(task: Task, cfg: dict, run_dir: Path | None = None, on_event=None,
     # Week 1 uses oracle localization: the finding location is given (doc 11 §7).
     context = get_context(task.repo_path, task.finding.path, task.finding.line, task.allowed_paths)
     messages = [dict(m) for m in history] if history else [
-        {"role": "user", "content": prompts.first_user_message(task, context, cfg.get("fix_recipes", False))}]
+        {"role": "user", "content": prompts.first_user_message(task, context, cfg.get("fix_recipes", False),
+                                                              cfg.get("fence_repo_text", False))}]
     attempts: list[Attempt] = []
     older: list[str] = []
     seen: set[str] = set()  # hashes of edits already tried
@@ -181,6 +182,7 @@ def run(task: Task, cfg: dict, run_dir: Path | None = None, on_event=None,
                             emit("sandbox", {"state": "start"})
                             att.sandbox = sandbox.run_tests(
                                 task.image, ws.src, cfg, adir / "sandbox_raw.log" if adir else None,
+                                expected=task.expected_tests,
                                 on_test=(lambda outcome, name: emit("test", {"outcome": outcome, "name": name}))
                                 if on_event else None)
                         else:  # the Suggest level: gates and re-scan only, nothing of the repo runs

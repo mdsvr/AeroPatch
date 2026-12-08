@@ -40,7 +40,20 @@ def opengrep_binary() -> str | None:
     return shutil.which("opengrep") or shutil.which("semgrep")
 
 
+def path_inside(repo: Path, rel: str) -> bool:
+    """True when `rel` is really inside `repo`: a symlink in a stranger's repo must not make a scanner read,
+    quote or send a file from anywhere else on this computer."""
+    try:
+        root = Path(repo).resolve()
+        target = (root / rel).resolve()
+    except (OSError, ValueError):
+        return False
+    return target == root or root in target.parents
+
+
 def _snippet(repo: Path, path: str, line: int) -> str:
+    if not path_inside(repo, path):
+        return ""
     try:
         return (repo / path).read_text(encoding="utf-8", errors="replace").split("\n")[line - 1]
     except (OSError, IndexError):
@@ -156,6 +169,6 @@ def scan(repo: Path, extra: bool = False) -> dict:
     if og:
         own = {(f.path, f.line, f.cwe) for f in og if not f.rule_id.startswith(EXTRA_PREFIX)}
         og = [f for f in og if not (f.rule_id.startswith(EXTRA_PREFIX) and (f.path, f.line, f.cwe) in own)]
-    findings = (og or []) + (run_bandit(repo) or [])
+    findings = [f for f in (og or []) + (run_bandit(repo) or []) if path_inside(repo, f.path)]
     findings.sort(key=lambda f: (f.path, f.line, f.tool))
     return {"findings": findings, "opengrep": og is not None}

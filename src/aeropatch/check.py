@@ -275,7 +275,8 @@ def python_files(folder: Path) -> list[str]:
     out = []
     for root, dirs, files in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not _tool_dir(d))
-        out += [(Path(root) / f).relative_to(folder).as_posix() for f in sorted(files) if f.endswith(".py")]
+        out += [rel for f in sorted(files) if f.endswith(".py")
+                if scanners.path_inside(folder, rel := (Path(root) / f).relative_to(folder).as_posix())]
     return out
 
 

@@ -37,7 +37,8 @@ def make_fix(proj, n=1):
     repo = folder.stage(proj, folder.run_dir(proj) / "context" / "repo")
     edit = Edit(path="app/db.py", search="    return c.execute(f\"SELECT * WHERE n = '{name}'\")",
                 replace="    return c.execute(\"SELECT * WHERE n = ?\", (name,))")
-    record = {"n": n, "diff": "(diff)", "files": {}, "label": "Scanner quiet, not tested"}
+    record = {"n": n, "diff": "(diff)", "files": {}, "label": "Scanner quiet, not tested",
+              "finding": {"path": "app/db.py"}}
     return folder.save_fix(proj, repo, out, record, [edit])
 
 
@@ -149,12 +150,15 @@ def test_build_failures_are_named(log, kind):
     ("2", "E   ModuleNotFoundError: No module named 'hypothesis'", "MISSING_TEST_PACKAGES"),
 ])
 def test_baseline_failures_are_named(rc, log, kind):
-    logs = f"===AEROPATCH-RC-regression===\n{rc}\n===AEROPATCH-LOG-regression===\n{log}\n===AEROPATCH-END===\n"
+    n = "0" * 32
+    logs = (f"===AEROPATCH-NONCE:{n}===\n===AEROPATCH:{n}:RC-regression===\n{rc}\n"
+            f"===AEROPATCH:{n}:LOG-regression===\n{log}\n===AEROPATCH:{n}:END===\n")
     assert folder._baseline_failure(logs).kind == kind
 
 
 def test_outcomes_keep_a_failure_over_a_pass():
-    logs = "===AEROPATCH-OUTCOMES===\npassed\ttests/test_a.py::t\nfailed\ttests/test_a.py::t\npassed\tt2\n"
+    n = "0" * 32
+    logs = f"===AEROPATCH-NONCE:{n}===\n===AEROPATCH:{n}:OUTCOMES===\npassed\ttests/test_a.py::t\nfailed\ttests/test_a.py::t\npassed\tt2\n"
     assert folder._outcomes(logs) == {"tests/test_a.py::t": "failed", "t2": "passed"}
 
 

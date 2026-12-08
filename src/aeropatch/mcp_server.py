@@ -13,6 +13,8 @@ back as short messages; tracebacks and host paths do not.
 from __future__ import annotations
 
 import functools
+import os
+import threading
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
@@ -28,6 +30,20 @@ from aeropatch.tools.git_ops import Workspace
 from aeropatch.tools.paths import PathError, check_under_roots
 
 MAX_DIFF_BYTES = 64_000
+# `remediate` may call a paid model route. Cap the calls per server session and run one at a time, so a
+# looping or hostile client cannot spend without limit (set AEROPATCH_MCP_MAX_REMEDIATE to change it).
+MAX_REMEDIATE_CALLS = int(os.environ.get("AEROPATCH_MCP_MAX_REMEDIATE", "20"))
+_REMEDIATE_CALLS = 0
+_REMEDIATE_LOCK = threading.Lock()
+_BUDGET_LOCK = threading.Lock()
+
+
+def _check_budget() -> None:
+    global _REMEDIATE_CALLS
+    with _BUDGET_LOCK:
+        if _REMEDIATE_CALLS >= MAX_REMEDIATE_CALLS:
+            raise ToolError(f"remediate is limited to {MAX_REMEDIATE_CALLS} calls per server session; restart to reset")
+        _REMEDIATE_CALLS += 1
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 server = MCPServer("aeropatch", instructions=(
@@ -122,7 +138,13 @@ def remediate(task_id: str, config: str = "repair-local") -> dict:
         cfg = load_config(config)
     except KeyError:
         raise ToolError("unknown config") from None
-    result = loop.run(task, cfg)
+    _check_budget()
+    if not _REMEDIATE_LOCK.acquire(blocking=False):
+        raise ToolError("another remediation is running; wait for it to finish")
+    try:
+        result = loop.run(task, cfg)
+    finally:
+        _REMEDIATE_LOCK.release()
     return {"task_id": task_id, "resolved": result.resolved, "label": result.label,
             "attempts": [{"n": a.n, "route": a.route, "label": a.label} for a in result.attempts],
             "diff": result.final_diff, "duration_s": result.duration_s}

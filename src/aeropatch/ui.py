@@ -10,13 +10,17 @@ page the user visits cannot drive it (CSRF, DNS rebinding). One job runs at a ti
 from __future__ import annotations
 
 import hashlib
+import http.cookies
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -28,7 +32,10 @@ from aeropatch import check, config, labels, providers
 
 PAGE = Path(__file__).with_name("ui.html")
 # https only, no user@, query or fragment: rules out ext::, file://, ssh and option-like "-u..." input.
-GIT_URL = re.compile(r"^https://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~-]+)+/?$")
+GIT_URL = re.compile(r"^https://(?P<host>[A-Za-z0-9.-]+)(?::443)?(?P<path>(?:/(?!\.{1,2}(?:/|$))[A-Za-z0-9._~-]+)+)/?$")
+# Names that are never a public code host, whatever they resolve to.
+_PRIVATE_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home", ".corp", ".intranet", ".localdomain",
+                     ".home.arpa")
 MODEL_RE = re.compile(r"^[\w.:/@+-]{1,200}$")
 CLONE_TIMEOUT_S = 300
 # What the status strip says for a ready level: the check that decides it.
@@ -39,10 +46,54 @@ PRECISION = {labels.QUIET_TESTS_PASS: "On AeroPatch's benchmark this label was r
              labels.QUIET_NOT_TESTED: "On AeroPatch's benchmark this label was right 23 of 43 times.",
              labels.TESTS_PASS_NO_RESCAN: "On AeroPatch's benchmark this label was right 8 of 14 times."}
 _DIALOG_LOCK = threading.Lock()
+COOKIE = "aeropatch"
+# The page may run only its own inline script and style (a per-response nonce) and talk only to itself.
+# The report is built from a stranger's code and messages: it is served as an opaque, script-less document.
+PAGE_CSP = ("default-src 'none'; script-src 'nonce-{n}'; style-src 'nonce-{n}'; img-src 'self' data:; "
+            "connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; frame-ancestors 'none'; base-uri 'none'"
+
+
+def public_addresses(host: str) -> list[str] | None:
+    """The addresses a link's host name points at now, or None unless every one is a public internet
+    address. A name that resolves to this computer, a private network, a link-local address (cloud
+    metadata is 169.254.169.254) or anything reserved is refused: cloning it would make AeroPatch fetch
+    from inside the network on a stranger's say-so."""
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith(_PRIVATE_SUFFIXES) or "." not in host:
+        return None
+    if not re.fullmatch(r"[a-z]{2,63}", host.rsplit(".", 1)[-1]):  # no IP literals, decimal or hex forms
+        return None
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return None
+    addrs = sorted({str(i[4][0]).split("%")[0] for i in infos})
+    try:
+        ok = bool(addrs) and all(_public(ipaddress.ip_address(a)) for a in addrs)
+    except ValueError:
+        return None
+    return addrs if ok else None
+
+
+def _public(ip) -> bool:
+    """A public address, looking through the IPv6 forms that carry an IPv4 one (mapped, 6to4, Teredo, NAT64):
+    those reach 127.0.0.1 or 169.254.169.254 just as well."""
+    if ip.version == 6:
+        inner = ip.ipv4_mapped or ip.sixtofour
+        if ip.teredo:
+            inner = ip.teredo[1]
+        if inner is None and ip in ipaddress.ip_network("64:ff9b::/96"):
+            inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if inner is not None and not _public(inner):
+            return False
+    return ip.is_global and not (ip.is_multicast or ip.is_private or ip.is_loopback or ip.is_link_local
+                                 or ip.is_reserved or ip.is_unspecified)
 
 
 def git_url_ok(text: str) -> bool:
-    return bool(GIT_URL.match(text))
+    m = GIT_URL.match(text)
+    return bool(m) and public_addresses(m["host"]) is not None
 
 
 def clones_dir() -> Path:
@@ -58,16 +109,24 @@ def _rmtree(path: Path) -> None:
 
 def clone(url: str) -> Path:
     """A fresh shallow copy under runs/ui-clones/. Never prompts for a password: a private repo fails."""
+    m = GIT_URL.match(url)
+    addrs = public_addresses(m["host"]) if m else None  # checked again right before the clone (DNS can change)
+    if not m or not addrs:
+        raise RuntimeError("Only public https links are supported, like https://github.com/owner/repo")
     name = re.sub(r"\.git$", "", url.rstrip("/").rsplit("/", 1)[-1]) or "repo"
     dest = clones_dir() / f"{name}-{hashlib.sha256(url.encode()).hexdigest()[:8]}"
     if dest.exists():
         _rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(
-        ["git", "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "-c", "credential.helper=",
-         "clone", "--depth", "1", "--", url, str(dest)],
+        ["git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+         "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "-c", "credential.helper=",
+         "-c", "http.followRedirects=false",  # a redirect to an inside address would skip the check above
+         "-c", f"http.curloptResolve={m['host']}:443:{addrs[0]}",  # connect to the address that was checked
+         "-c", "core.fsmonitor=false", "-c", "core.hooksPath=",
+         "clone", "--depth", "1", "--no-recurse-submodules", "--", url, str(dest)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CLONE_TIMEOUT_S, check=False,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
+        env=providers.scrubbed_env({"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}))
     if r.returncode != 0:
         last = (r.stderr.strip().splitlines() or ["no message"])[-1]
         raise RuntimeError(f"Could not download the repo. It may be private or the link may be wrong. Git said: {last}")
@@ -247,6 +306,11 @@ class Server(ThreadingHTTPServer):
         self.histories: dict = {}
         self.lock = threading.Lock()
 
+    def handle_error(self, request, client_address) -> None:
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):  # a client that left or stalled
+            return
+        super().handle_error(request, client_address)
+
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server_port}/?t={self.token}"
@@ -283,6 +347,7 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server: Server
+    timeout = 30  # a client that stalls mid-request frees its thread instead of holding it for ever
 
     def log_message(self, *args) -> None:  # keep the terminal quiet
         pass
@@ -294,7 +359,12 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
             return False
-        token = self.headers.get("X-Token") or query.get("t", [""])[0]
+        cookie = http.cookies.SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie") or "")
+        except http.cookies.CookieError:
+            pass
+        token = self.headers.get("X-Token") or query.get("t", [""])[0] or (cookie[COOKIE].value if COOKIE in cookie else "")
         return secrets.compare_digest(token.encode(), self.server.token.encode())
 
     def _send(self, code: int, body: str, ctype: str = "application/json", extra: dict | None = None) -> None:
@@ -304,7 +374,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")  # the token is in the page's URL
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -323,7 +395,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed(q):
             return self._send(403, "Forbidden", "text/plain")
         if u.path == "/":
-            return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html")
+            if q.get("t"):  # first visit by the link: trade the token in the URL for a cookie, so it leaves the
+                # address bar, the history and the Referer; the page is then served from a clean "/"
+                return self._send(302, "", "text/plain", {
+                    "Location": "/", "Set-Cookie": f"{COOKIE}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
+            nonce = secrets.token_urlsafe(16)
+            page = PAGE.read_text(encoding="utf-8").replace("<script>", f'<script nonce="{nonce}">') \
+                .replace("<style>", f'<style nonce="{nonce}">')
+            return self._send(200, page, "text/html", {"Content-Security-Policy": PAGE_CSP.format(n=nonce)})
         if u.path == "/api/doctor":
             return self._json(200, doctor_data())
         if u.path == "/api/state":
@@ -360,13 +439,23 @@ class Handler(BaseHTTPRequestHandler):
                                     "next": n, "events": job.events[int(since) if since.isdigit() else 0:n],
                                     "result": job.result if status == "done" else None})
         if job and parts[1] == "report" and job.report:
-            return self._send(200, job.report, "text/html")
+            return self._send(200, job.report, "text/html", {"Content-Security-Policy": REPORT_CSP})
         self._send(404, "Not found", "text/plain")
 
     def do_POST(self) -> None:
         u = urlparse(self.path)
         # Read the body before any refusal: closing with it unread resets the connection on Windows.
-        raw = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 200_000))
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length < 0:
+                raise ValueError
+            if length > 200_000:  # no request of this page is that big; do not wait for a body that may never come
+                self.close_connection = True
+                return self._send(413, "Too large", "text/plain")
+            raw = self.rfile.read(length)
+        except (ValueError, TimeoutError, OSError):  # not a number, negative (read to EOF: a hang), or too slow
+            self.close_connection = True
+            return self._send(400, "Bad request", "text/plain")
         if not self._allowed(parse_qs(u.query)):
             return self._send(403, "Forbidden", "text/plain")
         try:
