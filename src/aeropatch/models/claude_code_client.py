@@ -17,6 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from aeropatch import providers
 from aeropatch.models.base import Generation
 
 TIMEOUT_S = 300
@@ -36,7 +37,9 @@ def generate(messages: list[dict], system: str, cfg: dict, temperature: float,
     if not exe:
         return Generation(text="", model=model, error="PROVIDER_ERROR: claude CLI not found on PATH")
     # Subscription auth only: an API key in the environment would take precedence and bill it.
-    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "CLAUDECODE")}
+    env = {k: v for k, v in providers.scrubbed_env().items() if k != "CLAUDECODE"}
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):  # the subscription's own login, not an API key
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     start = time.monotonic()
     # Windows: claude.exe can still hold the dir briefly after exit; a leftover empty dir is harmless.
     with tempfile.TemporaryDirectory(prefix="aeropatch-cc-", ignore_cleanup_errors=True) as tmp:

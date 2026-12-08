@@ -36,21 +36,88 @@ def _symbols(tree: ast.AST) -> set[str]:
     return out
 
 
+_DYNAMIC_ATTR = {"getattr", "setattr", "delattr"}
+_EXTERNAL_RE = re.compile(r"(?i)\bhttps?://[^\s/]+\.[a-z]{2,}|\bftp://|\b\d{1,3}(?:\.\d{1,3}){3}\b|\\\\[\w.-]+\\")
+_BLOB_RE = re.compile(r"^[A-Za-z0-9+/=_-]{40,}$")
+
+
+def _aliases(tree: ast.AST) -> dict[str, str]:
+    """local name -> what it stands for: `import os as o` makes o = os, `from os import system as s`
+    makes s = os.system."""
+    out: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                out[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                out[a.asname or a.name] = f"{node.module}.{a.name}"
+    return out
+
+
+def _dotted(node: ast.AST, alias: dict[str, str]) -> str | None:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(alias.get(node.id, node.id))
+        return ".".join(reversed(parts))
+    return None
+
+
 def _imports_and_calls(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """Every module imported and every name reached: called, or only taken (`s = os.system; s()`).
+    Names come out after import aliases are resolved."""
     mods, calls = set(), set()
+    alias = _aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             mods.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             mods.add(node.module)
             mods.update(f"{node.module}.{a.name}" for a in node.names)
-        elif isinstance(node, ast.Call):
-            f = node.func
-            if isinstance(f, ast.Name):
-                calls.add(f.id)
-            elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
-                calls.add(f"{f.value.id}.{f.attr}")
+            if any(a.name == "*" for a in node.names):  # every name of the module, unnamed
+                calls.add(f"from {node.module} import *(dynamic name)")
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+            name = _dotted(node, alias)
+            if name:
+                calls.add(name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            calls.add(alias.get(node.id, node.id))
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func, alias)
+            if name and name in _DYNAMIC_ATTR | {f"builtins.{n}" for n in _DYNAMIC_ATTR}:
+                arg = node.args[1] if len(node.args) > 1 else None
+                if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                    calls.add(f"{name}(dynamic name)")  # getattr(x, 'ex' + 'ec') and getattr(x, name)
     return mods, calls
+
+
+def _risky_name_uses(tree: ast.AST, names: set[str]) -> set[str]:
+    return {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(tree)
+            if (isinstance(n, ast.Name) and n.id in names) or (isinstance(n, ast.Attribute) and n.attr in names)}
+
+
+def _call_is_risky(call: str, risky: set[str]) -> bool:
+    if call.endswith("(dynamic name)"):
+        return True
+    return any(call == r or (r.endswith("*") and call.startswith(r[:-1])) for r in risky)
+
+
+def _strings(tree: ast.AST) -> set[str]:
+    return {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
+# The names of dangerous functions, when they appear only as text (operator.attrgetter("_exit")(os)).
+_RISKY_STRINGS = {"system", "popen", "_exit", "exec", "eval", "compile", "__import__", "execv", "execve", "execl",
+                  "spawnl", "startfile", "kill", "abort", "fork", "subprocess", "importlib", "builtins", "modules",
+                  "os.system", "os.popen", "os._exit", "sys.modules"}
+
+
+def _external_refs(new: set[str], old: set[str]) -> list[str]:
+    return sorted(s[:60] for s in new - old
+                  if _EXTERNAL_RE.search(s) or _BLOB_RE.match(s) or s in _RISKY_STRINGS)
 
 
 def _changed_lines(before: str, after: str) -> int:
@@ -80,6 +147,7 @@ def check(originals: dict[str, str], changed: dict[str, str], allowed_paths: lis
     total = 0
     risky_mods = set(cfg["risky_modules"]) - set(allow_imports or [])
     risky_calls = set(cfg["risky_calls"]) - set(allow_imports or [])
+    risky_names = set(cfg["risky_names"]) - set(allow_imports or [])
     for path, after in real.items():
         before = originals.get(path, "")
         if _forbidden(path, cfg["forbidden_globs"]):
@@ -111,9 +179,14 @@ def check(originals: dict[str, str], changed: dict[str, str], allowed_paths: lis
         new_mods, new_calls = _imports_and_calls(new_tree)
         added_mods = {m for m in new_mods - old_mods
                       if any(m == r or m.startswith(r + ".") for r in risky_mods)}
-        bad = sorted(added_mods | ((new_calls - old_calls) & risky_calls))
+        added_calls = {c for c in new_calls - old_calls if _call_is_risky(c, risky_calls)}
+        added_names = _risky_name_uses(new_tree, risky_names) - _risky_name_uses(old_tree, risky_names)
+        bad = sorted(added_mods | added_calls | added_names)
         if bad:
             flag("RISKY_IMPORT", f"{path} adds {bad}")
+        refs = _external_refs(_strings(new_tree), _strings(old_tree))
+        if refs:  # a fix has no business adding an address, an IP or an encoded blob
+            flag("EXTERNAL_REFERENCE", f"{path} adds {refs}")
     if total > cfg["max_changed_lines"]:
         flag("TOO_LARGE", f"{total} changed lines (max {cfg['max_changed_lines']})")
     return GateResult(ok=not violations, violations=violations, details=details)

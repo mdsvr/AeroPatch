@@ -40,7 +40,9 @@ def test_rejected_links(url):
     assert not ui.git_url_ok(url)
 
 
-def test_accepted_links():
+def test_accepted_links(monkeypatch):
+    import socket
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ("140.82.112.3", 443))])
     assert ui.git_url_ok("https://github.com/mdsvr/AeroPatch")
     assert ui.git_url_ok("https://gitlab.com/group/sub/repo.git")
 

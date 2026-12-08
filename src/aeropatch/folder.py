@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,10 +23,13 @@ from pathlib import Path, PurePosixPath
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
-from aeropatch import check, config
+from aeropatch import check, config, providers
+from aeropatch.agent import gates
 from aeropatch.contracts import Finding, Task
 from aeropatch.sandbox import sandbox
+from aeropatch.tools import scanners
 from aeropatch.tools.git_ops import Workspace
+from aeropatch.tools.paths import safe_join
 
 PYTHON = "3.12"  # the base image's Python
 MAX_STAGED_BYTES = 400 * 1024 * 1024
@@ -90,12 +94,31 @@ def _skip(name: str) -> bool:
 
 
 def stage(folder: Path, dest: Path) -> Path:
-    """Copy the folder without virtual environments, build output, caches, VCS data or .env files."""
+    """Copy the folder without virtual environments, build output, caches, VCS data or .env files.
+
+    Links are never followed. A symlink in a stranger's repo can point at ~/.ssh/id_rsa or any other file on
+    this computer, and copying what it points at would put that file in the build context, the image and
+    the model's prompt. A link to a file that stays inside the folder becomes a copy of that file (so a
+    project that uses one still works); every other link, and every Windows junction, is dropped."""
     folder = Path(folder).resolve()
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(folder, dest, ignore=lambda d, names: [n for n in names if _skip(n)], symlinks=False,
-                    ignore_dangling_symlinks=True)
+
+    def ignore(d: str, names: list[str]) -> list[str]:
+        return [n for n in names if _skip(n) or os.path.isjunction(os.path.join(d, n))]
+
+    shutil.copytree(folder, dest, ignore=ignore, symlinks=True)
+    for root, dirs, files in os.walk(dest):  # followlinks is off: a link to a folder is listed, not entered
+        for name in dirs + files:
+            link = Path(root) / name
+            if not link.is_symlink():
+                continue
+            rel = link.relative_to(dest)
+            target = (folder / rel).resolve()
+            link.unlink()
+            if target.is_file() and (target == folder or folder in target.parents) \
+                    and not any(_skip(part) for part in target.relative_to(folder).parts):
+                shutil.copy2(target, link)
     size = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
     if size > MAX_STAGED_BYTES:
         raise FolderError("TOO_BIG")
@@ -131,6 +154,71 @@ def python_check(repo: Path) -> None:
 
 
 LOCAL_LINE = re.compile(r"^\s*(-e\b|--editable\b|\.\.?(/|$)|file:)")
+_INCLUDE = re.compile(r"^(?:-r|--requirement|-c|--constraint)(?:\s+|=)(\S+)$")
+_HASH_ANYWHERE = re.compile(r"\s+--hash(?:=|\s+)[a-z0-9]+:[0-9a-fA-F]+")
+_OPTION_TOKEN = re.compile(r"(?:^|\s)-{1,2}[A-Za-z]")
+_ARCHIVE = re.compile(r"\.(?:whl|zip|tar|tgz|gz|bz2|xz|egg)$", re.IGNORECASE)  # pip reads these as local files
+_URLISH = re.compile(r"://|^[./~\\]|^[A-Za-z]:|\bfile:|git\+|hg\+|svn\+|bzr\+|[@\\]")
+
+
+def _safe_include(path: str) -> bool:
+    p = PurePosixPath(path)
+    return not (p.is_absolute() or ".." in p.parts or "\\" in path or "://" in path or ":" in path or path.startswith("~"))
+
+
+def sanitize_requirement_lines(lines: list[str]) -> list[str]:
+    """Keep only what a hostile requirements file cannot turn into code or a new download source:
+    plain `name specifier ; marker` lines (optionally with --hash), comments, and `-r`/`-c` of a
+    relative file. Dropped: every other option (--index-url, --extra-index-url, --find-links,
+    --trusted-host, -e, --no-index, --global-option, --install-option, --config-settings ...),
+    absolute or `..` includes, URL, VCS and local-path requirements. The project's own metadata and
+    the user's own lock files still install; a dependency that needs one of the dropped forms makes
+    the run fall back to suggestions only."""
+    joined, buf = [], ""
+    for raw in lines:  # a trailing backslash continues the line (the usual --hash layout)
+        raw = raw.rstrip("\r")
+        if raw.endswith("\\"):
+            buf += raw[:-1] + " "
+            continue
+        joined.append(buf + raw)
+        buf = ""
+    if buf:
+        joined.append(buf)
+    out = []
+    for line in joined:
+        for part in line.splitlines() or [""]:  # a name with a newline in it is two lines, each checked
+            text = part.strip()
+            if not text or text.startswith("#"):
+                out.append(text if text else "")
+                continue
+            if "$" in text:  # pip expands ${VAR} in a requirements file
+                continue
+            if text.startswith("-"):
+                m = _INCLUDE.match(text)
+                if m and _safe_include(m[1]):
+                    out.append(text)
+                continue
+            core = _HASH_ANYWHERE.sub("", text)  # valid --hash options may follow the marker (uv export)
+            if len(core) > 1000:
+                continue
+            if _OPTION_TOKEN.search(core):
+                continue  # any other option, before or after the marker
+            tokens = core.partition(";")[0].split()
+            if not tokens or _URLISH.search(tokens[0]) or _ARCHIVE.search(tokens[0]):
+                continue
+            if "@" in core.partition(";")[0] or any("://" in tok for tok in tokens[1:]):
+                continue
+            out.append(text)
+    return out
+
+
+def is_untrusted(folder: Path) -> bool:
+    """A downloaded copy of a link (runs/ui-clones/): a stranger's code, built with no network for the
+    project's own install and only binary wheels for its dependencies."""
+    try:
+        return (config.RUNS_DIR / "ui-clones").resolve() in Path(folder).resolve().parents
+    except OSError:
+        return True
 
 
 def dependency_plan(repo: Path, deps: Path) -> dict:
@@ -147,25 +235,28 @@ def dependency_plan(repo: Path, deps: Path) -> dict:
 def _dependency_files(repo: Path, deps: Path) -> dict:
     deps.mkdir(parents=True, exist_ok=True)
     if (repo / "uv.lock").is_file():
-        out = subprocess.run(["uv", "export", "--frozen", "--no-emit-project", "--format", "requirements-txt"],
-                             cwd=repo, capture_output=True, text=True, encoding="utf-8", check=False)
+        # --no-config: a uv.toml or [tool.uv] in the repo must not pick the index or run anything.
+        out = subprocess.run(["uv", "export", "--frozen", "--no-config", "--no-emit-project",
+                              "--format", "requirements-txt"],
+                             cwd=repo, capture_output=True, text=True, encoding="utf-8", check=False,
+                             env=providers.scrubbed_env())
         if out.returncode == 0:  # workspace members come out as `-e ./member`: not in the image yet
-            kept = [line for line in out.stdout.splitlines() if not LOCAL_LINE.match(line)]
+            kept = sanitize_requirement_lines([line for line in out.stdout.splitlines() if not LOCAL_LINE.match(line)])
             (deps / "all.txt").write_text("\n".join(kept) + "\n", encoding="utf-8")
             return {"source": "uv.lock", "editable": False}
     if (repo / "Pipfile.lock").is_file():
         data = json.loads((repo / "Pipfile.lock").read_text(encoding="utf-8"))
         lines = [f"{name}{meta['version']}" for section in ("default", "develop")
                  for name, meta in data.get(section, {}).items() if isinstance(meta, dict) and meta.get("version")]
-        (deps / "all.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (deps / "all.txt").write_text("\n".join(sanitize_requirement_lines(lines)) + "\n", encoding="utf-8")
         return {"source": "Pipfile.lock"}
     files = sorted(repo.glob("requirements*.txt")) + sorted((repo / "requirements").glob("*.txt"))
     if files:
         for f in files:  # keep relative paths, so `-r other.txt` inside them still resolves
             rel = f.relative_to(repo)
             (deps / rel).parent.mkdir(parents=True, exist_ok=True)
-            kept = [line for line in f.read_text(encoding="utf-8", errors="replace").splitlines()
-                    if not LOCAL_LINE.match(line)]
+            kept = sanitize_requirement_lines([line for line in f.read_text(encoding="utf-8", errors="replace")
+                                               .splitlines() if not LOCAL_LINE.match(line)])
             (deps / rel).write_text("\n".join(kept) + "\n", encoding="utf-8")
         top = [f for f in files if f.parent == repo] or files
         (deps / "all.txt").write_text("".join(f"-r {f.relative_to(repo).as_posix()}\n" for f in top), encoding="utf-8")
@@ -266,6 +357,8 @@ def prepare(folder: Path, extra: dict[str, Path] | None = None, rebuild: bool = 
     for f in ("folder_run.sh", "folder_runner.py"):
         shutil.copy2(config.DOCKER_DIR / f, ctx / f)
     args = {"EDITABLE": "1"} if plan["editable"] else {}
+    if is_untrusted(folder):
+        args.update({"UNTRUSTED": "1", "ONLY_BINARY": "--only-binary=:all:"})
     _build(ctx, tag, base / "build.log", args)
 
     runs = []
@@ -296,7 +389,7 @@ def _tree_hash(folder: Path) -> str:
     h = hashlib.sha256()
     for p in sorted(folder.rglob("*")):
         rel = p.relative_to(folder)
-        if p.is_file() and not any(_skip(part) for part in rel.parts):
+        if p.is_file() and not any(_skip(part) for part in rel.parts) and scanners.path_inside(folder, rel.as_posix()):
             h.update(rel.as_posix().encode())
             h.update(p.read_bytes())
     return h.hexdigest()
@@ -428,6 +521,22 @@ def _fix_record(folder: Path, n: int) -> tuple[Path, dict]:
     return d, json.loads((d / "fix.json").read_text(encoding="utf-8"))
 
 
+def _check_record(folder: Path, d: Path, rec: dict) -> None:
+    """fix.json and after/ live under runs/ and are read back as input. A fix may change only the file the
+    problem was found in, only inside the folder, and the file about to be written must be the one the
+    fix was made with. Anything else is refused before a byte is written."""
+    allowed = PurePosixPath(str(rec.get("finding", {}).get("path", "")))
+    for rel, h in rec["files"].items():
+        if PurePosixPath(rel) != allowed or not str(allowed):
+            raise ValueError(f"{rel} is not the file this problem is in; nothing was written")
+        if not rel.endswith(".py") or gates._forbidden(rel, config.DEFAULTS["forbidden_globs"]):
+            raise ValueError(f"{rel} is a file a fix may never change (tests, CI, settings, dependencies)")
+        safe_join(folder, rel)  # no traversal, symlink, drive, stream or device name
+        after = safe_join(d / "after", rel)
+        if not after.is_file() or _sha(after.read_bytes()) != h["after"]:
+            raise ValueError(f"the saved fix for {rel} was changed after it was made; run `aeropatch fix` again")
+
+
 def apply(folder: Path, n: int) -> Path:
     """Write fix n into the folder, after backing up each file it changes. Refuses when a file
     changed since the fix was made. Returns the backup folder."""
@@ -435,6 +544,7 @@ def apply(folder: Path, n: int) -> Path:
     d, rec = _fix_record(folder, n)
     if not rec["files"]:
         raise ValueError("this fix changes nothing (the warning was not fixed)")
+    _check_record(folder, d, rec)
     for rel, h in rec["files"].items():
         if _sha((folder / rel).read_bytes()) != h["before"]:
             raise ValueError(f"{rel} changed since the fix was made; run `aeropatch fix` again")
@@ -460,6 +570,9 @@ def undo(folder: Path, n: int) -> Path:
         raise FileNotFoundError(f"fix {n} is not applied, so there is nothing to undo")
     backup = backups[-1]
     manifest = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
+    for m in manifest:
+        safe_join(folder, m["path"])
+        safe_join(backup, m["path"])
     changed = [m["path"] for m in manifest if _sha((folder / m["path"]).read_bytes()) != m["after"]]
     if changed:
         raise ValueError(f"{', '.join(changed)} changed after the fix was applied, so nothing was undone. "

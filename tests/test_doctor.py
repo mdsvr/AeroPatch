@@ -15,19 +15,19 @@ REAL = {n: getattr(doctor, n) for n in ("probe_ollama_update", "probe_docker", "
                                         "probe_ollama_models")}
 
 # app-1.log on the laptop, trimmed: 0.40.3 starts, downloads 0.40.7, then installs it.
-LOG_STAGED = r"""time=2026-10-21T09:50:12.334+05:30 level=INFO source=app_windows.go:281 msg="starting Ollama" app=C:\Users\vardh\AppData\Local\Programs\Ollama version=0.40.3 OS=Windows/10.0.26300
+LOG_STAGED = r"""time=2026-10-21T09:50:12.334+05:30 level=INFO source=app_windows.go:281 msg="starting Ollama" app=C:\Users\user\AppData\Local\Programs\Ollama version=0.40.3 OS=Windows/10.0.26300
 time=2026-10-21T09:50:12.420+05:30 level=INFO source=app.go:285 msg="starting ui server" port=50090
 time=2026-10-21T09:50:12.389+05:30 level=INFO source=app.go:253 msg="starting ollama server"
 time=2026-10-21T09:50:15.870+05:30 level=INFO source=updater.go:373 msg="beginning update checker" interval=1h0m0s
 time=2026-10-21T09:50:17.567+05:30 level=INFO source=updater.go:133 msg="New update available at https://github.com/ollama/ollama/releases/download/v0.40.7/OllamaSetup.exe"
-time=2026-10-21T09:54:08.888+05:30 level=INFO source=updater.go:242 msg="new update downloaded C:\\Users\\vardh\\AppData\\Local\\Ollama\\updates_v2\\5e8eb517\\OllamaSetup.exe"
+time=2026-10-21T09:54:08.888+05:30 level=INFO source=updater.go:242 msg="new update downloaded C:\\Users\\user\\AppData\\Local\\Ollama\\updates_v2\\5e8eb517\\OllamaSetup.exe"
 """
 # The next hourly check after an app restart, while the bundle is still waiting.
 LOG_ALREADY = r"""time=2026-10-21T10:50:12.389+05:30 level=INFO source=app.go:253 msg="starting ollama server"
-time=2026-10-21T10:50:17.693+05:30 level=INFO source=updater.go:198 msg="update already downloaded" bundle=C:\Users\vardh\AppData\Local\Ollama\updates_v2\5e8eb517\OllamaSetup.exe
+time=2026-10-21T10:50:17.693+05:30 level=INFO source=updater.go:198 msg="update already downloaded" bundle=C:\Users\user\AppData\Local\Ollama\updates_v2\5e8eb517\OllamaSetup.exe
 """
 # app.log after the upgrade: 0.40.7 started, nothing waiting.
-LOG_AFTER_UPGRADE = r"""time=2026-10-21T11:46:50.031+05:30 level=INFO source=app_windows.go:281 msg="starting Ollama" app=C:\Users\vardh\AppData\Local\Programs\Ollama version=0.40.7 OS=Windows/10.0.26300
+LOG_AFTER_UPGRADE = r"""time=2026-10-21T11:46:50.031+05:30 level=INFO source=app_windows.go:281 msg="starting Ollama" app=C:\Users\user\AppData\Local\Programs\Ollama version=0.40.7 OS=Windows/10.0.26300
 time=2026-10-21T11:46:50.195+05:30 level=INFO source=app.go:253 msg="starting ollama server"
 time=2026-10-21T11:46:53.196+05:30 level=INFO source=updater.go:373 msg="beginning update checker" interval=1h0m0s
 time=2026-10-21T11:47:31.497+05:30 level=INFO source=ui.go:246 msg=site.serveHTTP http.d=507.9µs version=0.40.7

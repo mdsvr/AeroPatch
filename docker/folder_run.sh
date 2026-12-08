@@ -3,6 +3,10 @@
 #   /src/repo/ the scratch copy with the candidate change, /src/changed.txt the touched paths.
 # The pristine tests and test settings are copied back over the candidate, so the tests that run
 # are the user's own. A PoC suite runs only when the image has one (/opt/scenario/tests_poc).
+# A random nonce, printed first and kept in an unexported shell variable: the tests and the candidate
+# code never see it, so nothing they print can pass for a harness marker (parsed in sandbox.split_sections).
+N=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+echo "===AEROPATCH-NONCE:$N==="
 set -u
 export HOME=/tmp
 MAX=400000
@@ -22,14 +26,14 @@ if [ -f /opt/scenario/pass_set.txt ]; then export AEROPATCH_PASS_SET=/opt/scenar
 timeout 240 python -I /opt/folder/folder_runner.py -q -p no:cacheprovider --timeout=30 \
     --junitxml=/tmp/regression.xml >/tmp/regression.log 2>&1
 rc=$?
-echo "===AEROPATCH-RC-regression==="
+echo "===AEROPATCH:$N:RC-regression==="
 echo "$rc"
-echo "===AEROPATCH-JUNIT-regression==="
+echo "===AEROPATCH:$N:JUNIT-regression==="
 head -c $MAX /tmp/regression.xml 2>/dev/null
 echo
-echo "===AEROPATCH-LOG-regression==="
+echo "===AEROPATCH:$N:LOG-regression==="
 tail -c 20000 /tmp/regression.log
-echo "===AEROPATCH-OUTCOMES==="
+echo "===AEROPATCH:$N:OUTCOMES==="
 head -c $MAX /tmp/outcomes.txt 2>/dev/null
 echo
 
@@ -38,24 +42,24 @@ if [ -d /opt/scenario/tests_poc ]; then
     timeout 240 python -I /opt/folder/folder_runner.py -q -p no:cacheprovider --timeout=30 -c /dev/null \
         --rootdir=/work --junitxml=/tmp/poc.xml /opt/scenario/tests_poc >/tmp/poc.log 2>&1
     rc=$?
-    echo "===AEROPATCH-RC-poc==="
+    echo "===AEROPATCH:$N:RC-poc==="
     echo "$rc"
-    echo "===AEROPATCH-JUNIT-poc==="
+    echo "===AEROPATCH:$N:JUNIT-poc==="
     head -c $MAX /tmp/poc.xml 2>/dev/null
     echo
-    echo "===AEROPATCH-LOG-poc==="
+    echo "===AEROPATCH:$N:LOG-poc==="
     tail -c 20000 /tmp/poc.log
 fi
 
 changed=$(grep '\.py$' /src/changed.txt 2>/dev/null | tr '\n' ' ')
 if [ -n "$changed" ]; then
-    echo "===AEROPATCH-RUFF==="
+    echo "===AEROPATCH:$N:RUFF==="
     # shellcheck disable=SC2086
     ruff check --no-cache --output-format json $changed 2>/dev/null | head -c $MAX
     echo
-    echo "===AEROPATCH-BANDIT==="
+    echo "===AEROPATCH:$N:BANDIT==="
     # shellcheck disable=SC2086
     bandit -q -f json $changed 2>/dev/null | head -c $MAX
     echo
 fi
-echo "===AEROPATCH-END==="
+echo "===AEROPATCH:$N:END==="

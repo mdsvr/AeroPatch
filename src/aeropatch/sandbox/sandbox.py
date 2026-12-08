@@ -6,8 +6,10 @@ Run phase (network off, every attempt): docker SDK with the hardening flags from
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -16,11 +18,21 @@ from urllib.parse import urlparse
 import requests
 
 import docker
+from aeropatch import providers
 from aeropatch.config import BASE_IMAGE, DEFAULTS, DOCKER_DIR, ROOT
 from aeropatch.contracts import SandboxResult
 from aeropatch.sandbox import junit
 
 LABELS = {"aeropatch": "1"}
+
+
+def _harness_version() -> str:
+    """A fingerprint of the scripts baked into every image. An image built with an older harness (before the
+    nonce markers, say) cannot be parsed by this code and must be rebuilt, not trusted or reused."""
+    h = hashlib.sha256()
+    for name in ("run.sh", "folder_run.sh", "pytest_runner.py", "folder_runner.py"):
+        h.update((DOCKER_DIR / name).read_bytes())
+    return h.hexdigest()[:12]
 LOG_CAP = 2_000_000
 MARKER = "===AEROPATCH-"
 
@@ -29,15 +41,20 @@ MARKER = "===AEROPATCH-"
 
 
 def _build_cmd(dockerfile: Path, context: Path, tag: str, build_args: dict | None = None) -> list[str]:
-    cmd = ["docker", "build", "-f", str(dockerfile), "-t", tag, "--label", "aeropatch=1"]
+    cmd = ["docker", "build", "-f", str(dockerfile), "-t", tag, "--label", "aeropatch=1",
+           "--label", f"aeropatch.harness={_harness_version()}"]
     for k, v in (build_args or {}).items():
         cmd += ["--build-arg", f"{k}={v}"]
     # Optional corporate/agent proxy support. Proxy build args are not persisted in the image.
     proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
     if proxy:
+        # Never `--network host`: a build runs a stranger's setup.py, and host networking would let it
+        # reach every service on this computer. A proxy on this computer is reached by its gateway name.
+        host = urlparse(proxy).hostname
+        if host in ("127.0.0.1", "localhost", "::1"):
+            proxy = proxy.replace(host, "host.docker.internal", 1)
+            cmd += ["--add-host", "host.docker.internal:host-gateway"]
         cmd += ["--build-arg", f"HTTPS_PROXY={proxy}"]
-        if urlparse(proxy).hostname in ("127.0.0.1", "localhost"):
-            cmd += ["--network", "host"]
     ca = os.environ.get("AEROPATCH_BUILD_CA")
     if ca:
         cmd += ["--secret", f"id=ca,src={ca}"]
@@ -45,7 +62,7 @@ def _build_cmd(dockerfile: Path, context: Path, tag: str, build_args: dict | Non
 
 
 def _run_build(cmd: list[str], log_path: Path | None) -> None:
-    env = {**os.environ, "DOCKER_BUILDKIT": "1"}
+    env = providers.scrubbed_env({"DOCKER_BUILDKIT": "1"})
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=env, check=False)
     if log_path:
@@ -71,11 +88,12 @@ def image_id(tag: str) -> str:
 
 
 def image_exists(tag: str) -> bool:
+    """True when the image is there AND was built with the current harness scripts."""
     try:
-        docker.from_env().images.get(tag)
-        return True
+        img = docker.from_env().images.get(tag)
     except docker.errors.ImageNotFound:
         return False
+    return (img.labels or {}).get("aeropatch.harness") == _harness_version()
 
 
 # --------------------------------------------------------------------------- run phase
@@ -178,20 +196,35 @@ def prune_leftovers() -> int:
     return len(leftovers)
 
 
+NONCE_RE = re.compile(r"^===AEROPATCH-NONCE:([0-9a-f]{32})===$")
+
+
 def split_sections(logs: str) -> dict[str, str]:
+    """Split the harness output into its sections. The harness prints a random nonce as its very
+    first line, before any of the candidate's or the tests' code runs, and every marker after it
+    carries that nonce (`===AEROPATCH:<nonce>:NAME===`). A test cannot print a valid marker because
+    it never sees the nonce (a shell variable, not exported), and the first section of a name wins.
+    Logs without the nonce as their first line yield nothing, so the caller reports SANDBOX_ERROR."""
+    lines = logs.splitlines()
+    m = NONCE_RE.match(lines[0].strip()) if lines else None
+    if not m:
+        return {}
+    prefix = f"===AEROPATCH:{m[1]}:"
     sections: dict[str, str] = {}
     current = None
     buf: list[str] = []
-    for line in logs.splitlines():
-        if line.startswith(MARKER) and line.endswith("==="):
-            if current:
-                sections[current] = "\n".join(buf)
-            current = line[len(MARKER):-3]
-            buf = []
-        elif current:
+
+    def close() -> None:
+        if current is not None and current not in sections:
+            sections[current] = "\n".join(buf)
+
+    for line in lines[1:]:
+        if line.startswith(prefix) and line.endswith("==="):
+            close()
+            current, buf = line[len(prefix):-3], []
+        elif current is not None:
             buf.append(line)
-    if current:
-        sections[current] = "\n".join(buf)
+    close()
     return sections
 
 

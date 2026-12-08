@@ -10,10 +10,13 @@ never go back to the page: it sees the last 4 characters.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import shutil
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -77,13 +80,40 @@ def _read_env() -> dict[str, str]:
     return out
 
 
+_SECRET_ENV_RE = re.compile(r"(?:^|_)(?:API_?KEY|ACCESS_?KEY|TOKEN|SECRET|PASS|PASSWORD|PASSWD|CREDENTIALS?)(?:_ID)?$",
+                            re.IGNORECASE)
+_URL_CREDENTIALS = re.compile(r"://[^\s/:@]+:[^\s/@]+@")
+_KEEP_URL_CREDENTIALS = {"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"}  # a build behind a proxy needs these
+_AGENT_SOCKETS = {"SSH_AUTH_SOCK", "GPG_AGENT_INFO", "SSH_AGENT_PID"}
+
+
+def scrubbed_env(extra: dict | None = None) -> dict[str, str]:
+    """The environment for a child process (git, docker, uv, claude): no provider key and nothing
+    that looks like a credential. Keys are saved in os.environ for the Anthropic SDK, and a child
+    that runs a stranger's code (a build, a clone) must not inherit them."""
+    named = {p["key"] for p in PROVIDERS.values() if "key" in p} | {"ANTHROPIC_API_KEY"}
+    env = {k: v for k, v in os.environ.items()
+           if k not in named and k.upper() not in _AGENT_SOCKETS and not _SECRET_ENV_RE.search(k)
+           and (k.upper() in _KEEP_URL_CREDENTIALS or not _URL_CREDENTIALS.search(v))}
+    env.update(extra or {})
+    return env
+
+
 def _write_env(name: str, value: str | None) -> None:
-    """Set (or with None remove) one line of .env, keeping every other line as it was."""
+    """Set (or with None remove) one line of .env, keeping every other line as it was. The file is
+    private to the owner (0600) and replaced atomically, so a crash cannot leave half a key."""
     lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.is_file() else []
     lines = [ln for ln in lines if ln.partition("=")[0].strip() != name]
     if value is not None:
         lines.append(f"{name}={value}")
-    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(prefix=".env.", dir=ENV_FILE.parent)  # mkstemp creates it 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, ENV_FILE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     if value is None:
         os.environ.pop(name, None)
     else:
@@ -101,9 +131,22 @@ def base_url(pid: str) -> str:
 
 def base_ok(url: str) -> bool:
     """A custom address must be https, or plain http on this computer."""
-    u = urlparse(url)
-    local = u.hostname in ("localhost", "127.0.0.1", "::1")
-    return bool(u.hostname) and (u.scheme == "https" or (u.scheme == "http" and local)) and not u.username
+    try:
+        u = urlparse(url)
+        host = (u.hostname or "").lower()
+        u.port  # noqa: B018 - raises on a bad port
+    except ValueError:
+        return False
+    local = host in ("localhost", "127.0.0.1", "::1")
+    if not host or u.username or u.password or not (u.scheme == "https" or (u.scheme == "http" and local)):
+        return False
+    if host.endswith((".internal", ".local", ".localdomain")) or host == "metadata":
+        return False  # cloud metadata and mDNS names: a key must not be sent there
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return not (ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved)
 
 
 def save_key(pid: str, key: str) -> str:
