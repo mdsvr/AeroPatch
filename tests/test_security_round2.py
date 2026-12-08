@@ -399,3 +399,35 @@ def test_folder_mode_pass_without_a_poc_suite_is_also_checked(monkeypatch):
     monkeypatch.setattr(sandbox, "_run_tests_once",
                         lambda *a, **k: (SandboxResult(applied=True, label="POC_FAIL", regressions_passed=True), logs))
     assert sandbox.run_tests("img", Path("."), expected=["t::a"]).label == "SANDBOX_ERROR"
+
+
+def test_bandit_skips_virtualenvs_and_cannot_hang(tmp_path, monkeypatch):
+    """Found by running the page on a real project: Bandit walked a .venv of 15,000 files for ever."""
+    import subprocess
+
+    from aeropatch.tools import scanners
+    seen = {}
+
+    def fake(cmd, **kw):
+        seen.update(cmd=cmd, timeout=kw.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+    monkeypatch.setattr(scanners.subprocess, "run", fake)
+    scanners.run_bandit(tmp_path)
+    excluded = seen["cmd"][seen["cmd"].index("-x") + 1]
+    assert "./.venv" in excluded and "./node_modules" in excluded
+    assert seen["timeout"] and seen["timeout"] <= 600
+
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+    monkeypatch.setattr(scanners.subprocess, "run", slow)
+    assert scanners.run_bandit(tmp_path) is None
+
+
+def test_bandit_really_ignores_a_venv(tmp_path):
+    from aeropatch.tools import scanners
+    (tmp_path / "app.py").write_text("import subprocess\nsubprocess.call('ls', shell=True)\n")
+    v = tmp_path / ".venv" / "lib"
+    v.mkdir(parents=True)
+    (v / "bad.py").write_text("import subprocess\nsubprocess.call('ls', shell=True)\n")
+    paths = {f.path for f in scanners.run_bandit(tmp_path) or []}
+    assert paths == {"app.py"}

@@ -98,12 +98,24 @@ def run_opengrep(repo: Path, rules: Path = RULES_DIR, targets: list[str] | None 
     return out
 
 
+SKIP_DIRS = {".venv", "venv", "env", ".env", "node_modules", ".git", ".tox", ".nox", "site-packages", "__pycache__",
+             "build", "dist", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+BANDIT_TIMEOUT = 300  # seconds
+
+
 def run_bandit(repo: Path, targets: list[str] | None = None) -> list[Finding] | None:
     """`targets`: repo-relative files to scan instead of the whole repository."""
     # -I: the scanned folder is the cwd, and without it a json.py there would be imported by Bandit
     # (and leave a __pycache__ behind in a folder `check` promises not to write to).
-    proc = subprocess.run([sys.executable, "-I", "-m", "bandit", "-q", "-f", "json", *(targets or ["-r", "."])],
-                          cwd=repo, capture_output=True, text=True, encoding="utf-8", check=False)
+    # Without -x Bandit walks a project's virtualenv (15,000+ files) and the run never seems to end; a folder
+    # built to be huge must not hang the page either, so there is a time limit as well.
+    skip = ",".join(f"./{d}" for d in sorted(SKIP_DIRS))
+    cmd = [sys.executable, "-I", "-m", "bandit", "-q", "-f", "json", *(targets or ["-r", ".", "-x", skip])]
+    try:
+        proc = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, encoding="utf-8", check=False,
+                              timeout=BANDIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None
     try:
         data = json.loads(proc.stdout or "{}")
     except json.JSONDecodeError:
