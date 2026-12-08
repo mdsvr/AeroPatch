@@ -3,6 +3,7 @@ forge their own verdict. What the container adds (network off, read-only root) i
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -54,10 +55,13 @@ def _run(tmp: Path, poc_test: str) -> str:
     for d in ("work", "t"):
         (tmp / d).mkdir()
     text = (ROOT / "docker" / "run.sh").read_text(encoding="utf-8")
-    text = (text.replace("/src/", f"{_p(tmp)}/src/").replace("/work", f"{_p(tmp)}/work")
-            .replace("/opt/scenario/", f"{_p(tmp)}/opt/scenario/").replace("/tmp/", f"{_p(tmp)}/t/")
-            .replace("python -I /harness/pytest_runner.py", f'"{_p(Path(sys.executable))}" -I "{_p(ROOT / "docker" / "pytest_runner.py")}"')
-            .replace("-p pytest_timeout --timeout=30", ""))
+    # One pass: sequential replaces would rewrite the paths they just inserted (a temp dir under /tmp/ on Linux).
+    mapping = {"/opt/scenario/": f"{_p(tmp)}/opt/scenario/", "/src/": f"{_p(tmp)}/src/", "/work": f"{_p(tmp)}/work",
+               "/tmp/": f"{_p(tmp)}/t/",
+               "python -I /harness/pytest_runner.py":
+                   f'"{_p(Path(sys.executable))}" -I "{_p(ROOT / "docker" / "pytest_runner.py")}"',
+               "-p pytest_timeout --timeout=30": ""}
+    text = re.sub("|".join(re.escape(k) for k in mapping), lambda m: mapping[m.group(0)], text)
     script = tmp / "run_local.sh"
     script.write_text(text, newline="\n")
     r = subprocess.run(["sh", _p(script)], capture_output=True, text=True, encoding="utf-8", errors="replace",
